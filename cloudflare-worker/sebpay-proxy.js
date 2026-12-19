@@ -231,6 +231,46 @@ async function handleSebPay(request, env) {
   return modifiedResponse;
 }
 
+// Caches AfribaPay en mémoire de l'isolate (partagés entre les requêtes).
+let afribaTokenCache = null; // { key, token, expiresAt }
+let afribaCountriesCache = null; // { key, body, at }
+const COUNTRIES_TTL_MS = 60 * 60 * 1000;
+
+class AfribaPayUpstreamError extends Error {
+  constructor(status, body) {
+    super(`Failed to retrieve AfribaPay token: Status ${status} - ${String(body).slice(0, 300)}`);
+    this.upstreamStatus = status;
+    this.upstreamBody = String(body);
+  }
+}
+
+function isAfribaRateLimit(error) {
+  return error instanceof AfribaPayUpstreamError
+    && (error.upstreamStatus === 429 || /exceeded the allowed number of requests/i.test(error.upstreamBody));
+}
+
+function afribaErrorResponse(error, fallback) {
+  if (isAfribaRateLimit(error)) {
+    return new Response(
+      JSON.stringify({
+        error: 'AfribaPay est momentanément saturé. Réessayez dans quelques minutes.',
+        code: 'rate_limited',
+        message: error.message
+      }),
+      { status: 503, headers: { ...corsHeaders(), 'Retry-After': '60' } }
+    );
+  }
+  return new Response(
+    JSON.stringify({ error: error.message || fallback, message: error.message }),
+    { status: 500, headers: corsHeaders() }
+  );
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 async function handleAfribaPay(request, env) {
   const url = new URL(request.url);
   const apiUser = env.AFRIBAPAY_API_USER;
@@ -254,8 +294,30 @@ async function handleAfribaPay(request, env) {
       ? 'https://api-sandbox.afribapay.com/v1'
       : 'https://api.afribapay.com/v1';
 
-  // Helper to fetch access token
-  async function getAccessToken() {
+  // Jeton AfribaPay mis en cache : avant, chaque appel (pays, paiement, chaque
+  // vérification de statut) demandait un nouveau jeton, ce qui dépassait la limite
+  // de requêtes par minute d'AfribaPay pour l'IP du relais.
+  // Cache à deux niveaux : mémoire de l'isolate, puis Cache API du datacenter.
+  const cacheKeyBase = `https://afribapay-cache.internal/${apiEnv}/${await sha256Hex(`${apiUser}:${apiKey}`)}`;
+
+  async function getAccessToken(force = false) {
+    const now = Date.now();
+    if (!force && afribaTokenCache && afribaTokenCache.key === cacheKeyBase && afribaTokenCache.expiresAt - 5 * 60 * 1000 > now) {
+      return afribaTokenCache.token;
+    }
+
+    const tokenKey = new Request(`${cacheKeyBase}/token`);
+    if (!force) {
+      const cached = await caches.default.match(tokenKey).catch(() => null);
+      if (cached) {
+        const data = await cached.json().catch(() => null);
+        if (data && data.token && data.expiresAt - 5 * 60 * 1000 > now) {
+          afribaTokenCache = { key: cacheKeyBase, token: data.token, expiresAt: data.expiresAt };
+          return data.token;
+        }
+      }
+    }
+
     const authString = btoa(`${apiUser}:${apiKey}`);
     const tokenResponse = await fetch(`${baseApiUrl}/token`, {
       method: 'POST',
@@ -268,29 +330,57 @@ async function handleAfribaPay(request, env) {
 
     if (!tokenResponse.ok) {
       const errText = await tokenResponse.text();
-      throw new Error(`Failed to retrieve AfribaPay token: Status ${tokenResponse.status} - ${errText}`);
+      throw new AfribaPayUpstreamError(tokenResponse.status, errText);
     }
 
     const tokenData = await tokenResponse.json();
-    const token = tokenData.token || tokenData.access_token || tokenData.accessToken || (tokenData.data && (tokenData.data.token || tokenData.data.access_token));
+    const d = tokenData.data || tokenData;
+    const token = d.access_token || d.token || tokenData.accessToken;
     if (!token) {
       throw new Error(`No token found in AfribaPay response: ${JSON.stringify(tokenData)}`);
     }
+    const expiresIn = Number(d.expires_in) || 3600;
+    const expiresAt = now + expiresIn * 1000;
+    afribaTokenCache = { key: cacheKeyBase, token, expiresAt };
+
+    const ttl = Math.max(60, expiresIn - 5 * 60);
+    await caches.default.put(tokenKey, new Response(JSON.stringify({ token, expiresAt }), {
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${ttl}` }
+    })).catch(() => {});
     return token;
+  }
+
+  // Appel authentifié : en cas de 401, un nouveau jeton est demandé une seule fois.
+  async function afribaFetch(path, options = {}) {
+    const doFetch = async (token) => fetch(`${baseApiUrl}${path}`, {
+      ...options,
+      headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
+    });
+    let response = await doFetch(await getAccessToken());
+    if (response.status === 401) {
+      afribaTokenCache = null;
+      response = await doFetch(await getAccessToken(true));
+    }
+    return response;
   }
 
   // Route: GET /api/afribapay/countries
   if (request.method === 'GET' && url.pathname.endsWith('/countries')) {
     try {
-      const accessToken = await getAccessToken();
+      // La liste des pays change rarement : cache d'une heure.
+      const now = Date.now();
+      if (afribaCountriesCache && afribaCountriesCache.key === cacheKeyBase && now - afribaCountriesCache.at < COUNTRIES_TTL_MS) {
+        return new Response(afribaCountriesCache.body, { headers: corsHeaders() });
+      }
+      const countriesKey = new Request(`${cacheKeyBase}/countries`);
+      const cachedCountries = await caches.default.match(countriesKey).catch(() => null);
+      if (cachedCountries) {
+        const body = await cachedCountries.text();
+        afribaCountriesCache = { key: cacheKeyBase, body, at: now };
+        return new Response(body, { headers: corsHeaders() });
+      }
 
-      const countriesResponse = await fetch(`${baseApiUrl}/countries`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      const countriesResponse = await afribaFetch('/countries', { method: 'GET' });
 
       const responseText = await countriesResponse.text();
       let countriesData;
@@ -309,15 +399,15 @@ async function handleAfribaPay(request, env) {
         );
       }
 
-      return new Response(
-        JSON.stringify(countriesData),
-        { headers: corsHeaders() }
-      );
+      const body = JSON.stringify(countriesData);
+      afribaCountriesCache = { key: cacheKeyBase, body, at: now };
+      await caches.default.put(countriesKey, new Response(body, {
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${COUNTRIES_TTL_MS / 1000}` }
+      })).catch(() => {});
+
+      return new Response(body, { headers: corsHeaders() });
     } catch (error) {
-      return new Response(
-        JSON.stringify({ error: 'Failed to fetch countries', message: error.message }),
-        { status: 500, headers: corsHeaders() }
-      );
+      return afribaErrorResponse(error, 'Failed to fetch countries');
     }
   }
 
@@ -325,7 +415,6 @@ async function handleAfribaPay(request, env) {
   if (request.method === 'POST' && url.pathname.endsWith('/payments')) {
     try {
       const body = await request.json();
-      const accessToken = await getAccessToken();
 
       let notifyUrl = body.successUrl;
       if (notifyUrl && (notifyUrl.includes('localhost') || notifyUrl.includes('127.0.0.1'))) {
@@ -349,12 +438,8 @@ async function handleAfribaPay(request, env) {
         apiBody.otp_code = body.otpCode;
       }
 
-      const payResponse = await fetch(`${baseApiUrl}/pay/payin`, {
+      const payResponse = await afribaFetch('/pay/payin', {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        },
         body: JSON.stringify(apiBody)
       });
 
@@ -410,13 +495,7 @@ async function handleAfribaPay(request, env) {
         { headers: corsHeaders() }
       );
     } catch (error) {
-      return new Response(
-        JSON.stringify({ 
-          error: error.message || 'Failed to initiate payment', 
-          message: error.message 
-        }),
-        { status: 500, headers: corsHeaders() }
-      );
+      return afribaErrorResponse(error, 'Failed to initiate payment');
     }
   }
 
@@ -425,15 +504,7 @@ async function handleAfribaPay(request, env) {
   if (request.method === 'GET' && match) {
     const orderId = decodeURIComponent(match[1]);
     try {
-      const accessToken = await getAccessToken();
-
-      const statusResponse = await fetch(`${baseApiUrl}/status?order_id=${encodeURIComponent(orderId)}`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      const statusResponse = await afribaFetch(`/status?order_id=${encodeURIComponent(orderId)}`, { method: 'GET' });
 
       const responseText = await statusResponse.text();
       let statusData;
@@ -480,10 +551,7 @@ async function handleAfribaPay(request, env) {
         { headers: corsHeaders() }
       );
     } catch (error) {
-      return new Response(
-        JSON.stringify({ error: 'Failed to retrieve payment status', message: error.message }),
-        { status: 500, headers: corsHeaders() }
-      );
+      return afribaErrorResponse(error, 'Failed to retrieve payment status');
     }
   }
 

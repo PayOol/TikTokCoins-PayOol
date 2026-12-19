@@ -40,8 +40,9 @@ export class AfribaPayProvider implements PaymentProvider {
       return { success: false, error: 'Identifiant de transaction manquant' };
     }
 
-    const maxAttempts = 45; // ~4.5 minutes
-    const pollInterval = 6000;
+    // Une vérification = un appel AfribaPay : on espace pour rester sous leur limite par minute.
+    const maxAttempts = 27; // ~4.5 minutes
+    const pollInterval = 10000;
 
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       await this.wait(pollInterval);
@@ -218,7 +219,14 @@ export class AfribaPayProvider implements PaymentProvider {
       });
 
       if (!response.ok) {
-        throw new Error(`Erreur vérification statut (${response.status})`);
+        // Erreur passagère (proxy ou limite AfribaPay) : le paiement n'est pas échoué pour autant,
+        // on reste « en attente » pour que la vérification suivante réessaie.
+        const errData = await response.json().catch(() => null);
+        return {
+          orderId,
+          status: 'pending',
+          error: errData?.error || `Erreur vérification statut (${response.status})`
+        };
       }
 
       const result = await response.json();
@@ -230,9 +238,10 @@ export class AfribaPayProvider implements PaymentProvider {
       };
     } catch (error) {
       console.error('AfribaPay status check error:', error);
+      // Erreur réseau : on ne conclut pas à un échec, la vérification suivante réessaie.
       return {
         orderId,
-        status: 'failed',
+        status: 'pending',
         error: error instanceof Error ? error.message : 'Erreur inconnue de statut'
       };
     }
