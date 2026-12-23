@@ -282,9 +282,12 @@ const outbox = (...args) => {
   return { status, out: stdout };
 };
 const readMail = (raw) => {
-  const [head, body] = raw.split('\n\n');
+  const head = raw.slice(0, raw.indexOf('\n\n'));
+  const boundary = /boundary="(.+)"/.exec(head)[1];
+  assert.ok(raw.trimEnd().endsWith(`--${boundary}--`));
+  const [text, html] = raw.split(`--${boundary}\n`).slice(1).map((p) => Buffer.from(p.split('\n\n')[1].split('\n--')[0], 'base64').toString());
   const subject = Buffer.from(/^Subject: =\?UTF-8\?B\?(.+)\?=$/m.exec(head)[1], 'base64').toString();
-  return { head, subject, text: Buffer.from(body, 'base64').toString() };
+  return { head, subject, text, html };
 };
 
 test('email : un seul par commande payée, avec les informations de livraison', async () => {
@@ -294,7 +297,7 @@ test('email : un seul par commande payée, avec les informations de livraison', 
     assert.equal((await api('/orders', input)).status, 201);
     return input.orderId;
   };
-  const paid = await buy({ service: 'coins', packageId: 1 }, 'TKT', { username: '@client', password: CLIENT_PASSWORD, whatsapp: '+237600000000\nBcc: pirate@example.com', admin: 'x' });
+  const paid = await buy({ service: 'coins', packageId: 1 }, 'TKT', { username: '@client <img src=x>', password: CLIENT_PASSWORD, whatsapp: '+237600000000\nBcc: pirate@example.com', admin: 'x' });
   const unpaid = await buy({ service: 'coins', packageId: 1 }, 'TKT', { username: '@autre' });
   const bare = await buy({ service: 'cards', packageId: 1 }, 'CARD');
   for (const id of [paid, bare]) {
@@ -320,8 +323,12 @@ test('email : un seul par commande payée, avec les informations de livraison', 
   assert.match(mail.head, /^Reply-To: client@example\.com$/m);
   assert.doesNotMatch(mail.head, /Bcc/);
   assert.equal(mail.subject, `Commande payée ${paid} - 100 pièces TikTok`);
-  for (const part of ['@client', CLIENT_PASSWORD, '+237600000000', 'client@example.com', 'LeekPay', '100 pièces TikTok']) assert.ok(mail.text.includes(part), part);
-  assert.match(readMail(outbox('show', bare).out).text, /Informations non reçues/);
+  for (const part of ['@client', CLIENT_PASSWORD, '+237600000000', 'client@example.com', 'LeekPay', '100 pièces TikTok']) assert.ok(mail.text.includes(part) && mail.html.includes(part), part);
+  // Ce que saisit le client ne peut pas modifier la mise en page de l'email.
+  assert.ok(mail.text.includes('<img src=x>') && !mail.html.includes('<img') && mail.html.includes('&#60;img src=x&#62;'));
+  const incomplete = readMail(outbox('show', bare).out);
+  assert.match(incomplete.text, /Informations non reçues/);
+  assert.match(incomplete.html, /INFORMATIONS NON REÇUES/);
 
   assert.equal(outbox('sent', paid).status, 0);
   assert.ok(!outbox('list').out.includes(paid));
