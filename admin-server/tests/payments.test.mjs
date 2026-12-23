@@ -310,16 +310,18 @@ test('email : un seul par commande payée, avec les informations de livraison', 
 
   assert.equal(outbox('list').out, '', 'aucune adresse réglée');
   assert.match(await page('/orders'), /Aucun email de commande ne part/);
-  assert.match((await gateways(true, true, { order_email: 'a@example.com, b@example.com' })).flash.text, /invalide/);
+  for (const bad of ['a@example.com, b', 'a@example.com\r\nBcc: x', [1, 2, 3, 4, 5, 6].map((n) => `a${n}@example.com`).join(',')]) {
+    assert.match((await gateways(true, true, { order_email: bad })).flash.text, /invalides/);
+  }
   assert.equal((await form('/settings/gateways', { order_email: 'pirate@example.com', password: 'mauvais' })).flash.type, 'error');
-  assert.equal((await gateways(true, true, { order_email: 'marchand@example.com' })).flash.type, 'success');
+  assert.equal((await gateways(true, true, { order_email: 'marchand@example.com,Equipe@example.com ; marchand@example.com' })).flash.type, 'success');
 
   const waiting = outbox('list').out.trim().split('\n');
   assert.ok(waiting.includes(paid) && waiting.includes(bare) && !waiting.includes(unpaid));
   assert.equal(outbox('show', unpaid).out, '');
 
   const mail = readMail(outbox('show', paid).out);
-  assert.match(mail.head, /^To: marchand@example\.com$/m);
+  assert.match(mail.head, /^To: marchand@example\.com, equipe@example\.com$/m);
   assert.match(mail.head, /^Reply-To: client@example\.com$/m);
   assert.doesNotMatch(mail.head, /Bcc/);
   assert.equal(mail.subject, `Commande payée ${paid} - 100 pièces TikTok`);

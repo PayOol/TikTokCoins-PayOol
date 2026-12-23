@@ -25,7 +25,7 @@ Les clés sont chiffrées en base et ne sont jamais réaffichées. Ne jamais les
 ## Avant de livrer
 
 Chaque commande payée déclenche un email du serveur, avec les informations de livraison, même si le
-client a fermé la page. L'adresse se règle dans Admin → **Paramètres**. En cas de doute sur un email,
+client a fermé la page. Les adresses (5 au maximum) se règlent dans Admin → **Paramètres**. En cas de doute sur un email,
 chercher le numéro dans Admin → **Commandes** et livrer seulement si la commande est « Payée »
 et que l'article correspond.
 

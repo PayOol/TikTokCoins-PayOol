@@ -13,7 +13,7 @@ import { createAfribaPay, AfribaPayError } from './afribapay.js';
 import { createPayoutService, validatePayout, newOrderId, isOrderId } from './payouts.js';
 import { createLeekPay, SECRET_KEY, WEBHOOK_SECRET } from './leekpay.js';
 import { createPaymentService, createRates, isPaymentOrderId } from './payments.js';
-import { EMAIL } from './mail.js';
+import { parseRecipients } from './mail.js';
 import { HttpError, readBody, readForm, readJson, sendJson, parseCookies, send, sendHtml, redirect, clientIp } from './http.js';
 import * as V from './views.js';
 
@@ -443,8 +443,9 @@ route('POST', '/settings/gateways', async (ctx, res, req) => {
   if (on.leekpay && !secretKey && !settings.has('leekpay_secret_key')) {
     return back(res, '/settings', 'error', 'Renseignez la clé secrète avant d’activer LeekPay.');
   }
-  const orderEmail = form.order_email === undefined ? settings.get('order_email') : String(form.order_email).trim();
-  if (orderEmail && (orderEmail.length > 200 || !EMAIL.test(orderEmail))) return back(res, '/settings', 'error', 'Email des commandes invalide.');
+  const recipients = parseRecipients(form.order_email ?? settings.get('order_email'));
+  if (!recipients) return back(res, '/settings', 'error', 'Emails des commandes invalides : 5 adresses au maximum, séparées par des virgules.');
+  const orderEmail = recipients.join(', ');
   const changes = [];
   if (orderEmail !== settings.get('order_email')) { settings.set('order_email', orderEmail); changes.push('email des commandes'); }
   if (secretKey) { settings.setSecret('leekpay_secret_key', secretKey); changes.push('clé secrète LeekPay'); }

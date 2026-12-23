@@ -2,6 +2,14 @@
 // Le conteneur prépare les messages ; deploy/send-order-mails.sh les remet au Postfix du VPS.
 
 export const EMAIL = /^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/;
+const MAX_RECIPIENTS = 5;
+
+/** Adresses séparées par des virgules, sans doublon. Renvoie null si l'une est invalide ou s'il y en a trop. */
+export function parseRecipients(input) {
+  const list = [...new Set(String(input || '').toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+  return list.length <= MAX_RECIPIENTS && list.every((email) => email.length <= 200 && EMAIL.test(email)) ? list : null;
+}
+
 const FIELDS = ['username', 'password', 'whatsapp', 'desiredUsername', 'cardName', 'platform'];
 const GATEWAY_NAMES = { afribapay: 'AfribaPay', leekpay: 'LeekPay' };
 const SERVICE_NAMES = { coins: 'TikTok Coins', accounts: 'Compte TikTok monétisable', cards: 'Carte virtuelle PayOol', efootball: 'Pièces eFootball' };
@@ -127,21 +135,22 @@ ${[
 }
 
 export function createOutbox({ db, settings }) {
-  const recipient = () => settings.get('order_email');
+  const recipients = () => (parseRecipients(settings.get('order_email')) || []).join(', ');
   const waiting = db.prepare("SELECT order_id FROM orders WHERE status = 'success' AND mailed_at IS NULL ORDER BY paid_at LIMIT 20");
   const byId = db.prepare("SELECT * FROM orders WHERE order_id = ? AND status = 'success' AND mailed_at IS NULL");
   const mark = db.prepare("UPDATE orders SET mailed_at = datetime('now') WHERE order_id = ? AND status = 'success'");
   return {
-    list: () => (EMAIL.test(recipient()) ? waiting.all().map((o) => o.order_id) : []),
+    list: () => (recipients() ? waiting.all().map((o) => o.order_id) : []),
     show(orderId) {
       const order = byId.get(orderId);
-      if (!order || !EMAIL.test(recipient())) return '';
+      const to = recipients();
+      if (!order || !to) return '';
       let delivery = null;
       if (order.delivery) {
         // Illisible : mieux vaut un email sans les identifiants que pas d'email.
         try { delivery = JSON.parse(settings.open(order.delivery)); } catch { /* voir ci-dessus */ }
       }
-      return buildOrderMail(order, delivery, recipient());
+      return buildOrderMail(order, delivery, to);
     },
     sent: (orderId) => mark.run(orderId).changes
   };

@@ -547,8 +547,8 @@ export function settingsPage(ctx, { s, publicUrl, testResult }) {
         ${s.leekpayTest ? html`<div class="alert warning">${icon('alert')}<span>Clé LeekPay de test : ces paiements ne sont pas réels. Ne livrez pas ces commandes.</span></div>` : ''}
         <p class="muted">Sans secret webhook, le serveur demande lui-même le statut à LeekPay : quand le client revient sur le site, puis automatiquement pendant 24 h. Avec un webhook, la confirmation est plus rapide. Adresse à déclarer chez LeekPay :</p>
         <p class="code">${publicUrl}/webhooks/leekpay</p>
-        <label class="field"><span>Email qui reçoit les commandes payées</span><input type="email" name="order_email" value="${s.orderEmail}" maxlength="200" autocomplete="off" placeholder="vous@exemple.com"></label>
-        <p class="muted">Le serveur envoie un email par commande payée, avec les informations de livraison du client.</p>
+        <label class="field"><span>Emails qui reçoivent les commandes payées</span><input type="email" multiple name="order_email" value="${s.orderEmail}" autocomplete="off" placeholder="vous@exemple.com, equipe@exemple.com"></label>
+        <p class="muted">Jusqu’à 5 adresses, séparées par des virgules. Chacune reçoit les informations de livraison, mots de passe des clients compris : n’ajoutez que des personnes de confiance.</p>
         ${confirmFields(ctx)}
         <button type="submit" class="btn primary">Enregistrer</button>
       </form>
