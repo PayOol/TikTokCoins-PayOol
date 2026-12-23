@@ -67,25 +67,11 @@ Le build de production est genere dans `dist/`.
 
 ## Paiements
 
-Les fournisseurs de paiement sont configures dans:
+AfribaPay et LeekPay s'activent dans l'admin, sans redeploiement. Le serveur
+(`admin-server/`) fixe les prix, garde les cles et verifie chaque paiement.
+Voir [PAYMENT_PROVIDERS.md](PAYMENT_PROVIDERS.md).
 
-```text
-src/utils/paymentProviders/config.ts
-```
-
-Providers presents:
-
-- AfribaPay: actif, recommande, provider par defaut
-- SebPay: actif
-- LeekPay: present mais desactive temporairement; integration REST par Cloudflare Worker prete
-- SoleasPay: present mais desactive
-- BkaPay: present mais desactive
-
-LeekPay cree une session REST cote Cloudflare Worker avec `LEEKPAY_SECRET_KEY`,
-puis redirige le client vers la page hebergee LeekPay. La cle `sk_live_xxx`
-ne doit jamais etre exposee cote navigateur.
-
-La logique commune est dans:
+La logique cote site est dans:
 
 ```text
 src/utils/payment.ts
@@ -100,9 +86,8 @@ La page de confirmation utilise EmailJS:
 src/pages/PaymentConfirmation.tsx
 ```
 
-Il n'y a pas de backend dans ce depot pour recevoir les commandes. Si un backend
-est ajoute plus tard, il devra etre implemente, documente et branche dans le
-code avant d'etre presente comme faisant partie de l'architecture.
+L'email part seulement apres confirmation du paiement par le serveur. Avant de
+livrer, verifier la commande dans l'admin, page Commandes.
 
 ## Stockage local
 

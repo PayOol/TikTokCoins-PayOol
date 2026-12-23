@@ -88,6 +88,7 @@ const csrfField = (ctx) => html`<input type="hidden" name="_csrf" value="${ctx.s
 
 const NAV = [
   ['/', 'Tableau de bord', 'home'],
+  ['/orders', 'Commandes', 'wallet'],
   ['/payouts', 'Payouts', 'list'],
   ['/payouts/new', 'Nouveau payout', 'send'],
   ['/settings', 'Paramètres', 'settings'],
@@ -105,7 +106,7 @@ function head(title) {
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="format-detection" content="telephone=no">
 <title>${title} · TikTok Coins Admin</title>
-<link rel="stylesheet" href="/static/app.css?v=2">
+<link rel="stylesheet" href="/static/app.css?v=3">
 <script src="/static/app.js?v=2" defer></script>`;
 }
 
@@ -159,7 +160,7 @@ export function layout(ctx, title, body, { subtitle, actions, back } = {}) {
   <a href="/payouts" class="${isActive(ctx, '/payouts') ? 'active' : ''}">${icon('list')}<span>Payouts</span></a>
   <a href="/payouts/new" class="tab-cta ${ctx.path === '/payouts/new' ? 'active' : ''}" aria-label="Nouveau payout"><span class="fab">${icon('send')}</span><span>Envoyer</span></a>
   <a href="/journal" class="${isActive(ctx, '/journal') ? 'active' : ''}">${icon('activity')}<span>Journal</span></a>
-  <button type="button" data-open-menu class="${['/settings', '/admins', '/security'].includes(ctx.path) ? 'active' : ''}">${icon('more')}<span>Plus</span></button>
+  <button type="button" data-open-menu class="${['/orders', '/settings', '/admins', '/security'].includes(ctx.path) ? 'active' : ''}">${icon('more')}<span>Plus</span></button>
 </nav>
 </body>
 </html>`;
@@ -491,9 +492,63 @@ export function payoutDetailPage(ctx, { p, adminName }) {
 
 // ── Paramètres ──
 
+export const ORDER_STATUS = {
+  success: ['Payée', 'success'],
+  pending: ['En attente', 'pending'],
+  failed: ['Échouée', 'failed'],
+  cancelled: ['Annulée', 'failed'],
+  review: ['À vérifier', 'warning']
+};
+const GATEWAY_NAMES = { afribapay: 'AfribaPay', leekpay: 'LeekPay' };
+
+export function ordersPage(ctx, { orders, status, q, page, hasNext }) {
+  const link = (p) => `/orders?${new URLSearchParams({ status, q, page: String(p) })}`;
+  return layout(ctx, 'Commandes', html`
+    <div class="alert warning">${icon('alert')}<span>Avant de livrer, cherchez ici le numéro de commande reçu par email. Livrez seulement si elle est « Payée » et que l’article correspond.</span></div>
+    <section class="panel">
+      <form method="get" action="/orders" class="form">
+        <label class="field"><span>Numéro de commande ou email</span><input name="q" value="${q}" autocapitalize="off"></label>
+        <label class="field"><span>Statut</span><select name="status"><option value="">Tous</option>${Object.entries(ORDER_STATUS).map(([k, [label]]) => html`<option value="${k}" ${k === status ? raw('selected') : ''}>${label}</option>`)}</select></label>
+        <button type="submit" class="btn">${icon('search')}Rechercher</button>
+      </form>
+    </section>
+    <section class="panel flush">
+      ${orders.length ? html`<ul class="log">${orders.map((o) => html`<li>
+        <div class="log-main">
+          <div class="log-top"><strong>${o.order_id}</strong><small>${dateShort(o.created_at)}</small></div>
+          <p>${o.label} · <strong>${money(o.amount, o.currency)}</strong>${['XAF', 'XOF'].includes(o.currency) ? '' : ` (${money(o.price, 'FCFA')})`}</p>
+          <p><span class="badge ${ORDER_STATUS[o.status]?.[1] || 'warning'}"><span class="dot"></span>${ORDER_STATUS[o.status]?.[0] || o.status}</span>${o.environment === 'sandbox' ? html` <span class="badge warning"><span class="dot"></span>Test, ne pas livrer</span>` : ''}</p>
+          ${o.error ? html`<p class="muted">${o.error}</p>` : ''}
+          <small class="muted">${GATEWAY_NAMES[o.gateway] || o.gateway} · ${o.email}</small>
+        </div></li>`)}</ul>` : emptyState('wallet', 'Aucune commande', 'Les commandes passées sur le site apparaîtront ici.')}
+    </section>
+    ${page > 1 ? html`<a class="btn" href="${link(page - 1)}">Plus récentes</a> ` : ''}${hasNext ? html`<a class="btn" href="${link(page + 1)}">Plus anciennes</a>` : ''}`, { subtitle: 'Paiements du site, vérifiés auprès de la passerelle.' });
+}
+
+const confirmFields = (ctx) => html`<label class="field"><span>Votre mot de passe</span><input type="password" name="password" required autocomplete="current-password"></label>
+  ${ctx.admin.totp_enabled ? html`<label class="field"><span>Code de double authentification</span><input name="code" required inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code"></label>` : ''}`;
+
 export function settingsPage(ctx, { s, publicUrl, testResult }) {
   const state = (has) => (has ? html`<span class="badge success"><span class="dot"></span>Enregistrée</span>` : html`<span class="badge warning"><span class="dot"></span>À renseigner</span>`);
+  const toggle = (name, label, ready) => html`<label class="check"><input type="checkbox" name="gateway_${name}" value="1" ${s.gateways[name] ? raw('checked') : ''}><strong>${label}</strong>
+    ${s.active.includes(name) ? html`<span class="badge success"><span class="dot"></span>Actif sur le site</span>` : html`<span class="badge neutral"><span class="dot"></span>${ready ? 'Désactivé' : 'Clés à renseigner'}</span>`}</label>`;
   return layout(ctx, 'Paramètres', html`
+    <section class="panel">
+      <h2>${icon('wallet')}Moyens de paiement du site</h2>
+      <p class="muted">Cochez ceux que vos clients peuvent utiliser. Le changement est immédiat.</p>
+      <form method="post" action="/settings/gateways" class="form" autocomplete="off">
+        ${csrfField(ctx)}
+        ${toggle('afribapay', 'AfribaPay', s.hasApiKey && s.hasMerchantKey && s.apiUser)}
+        ${toggle('leekpay', 'LeekPay', s.hasLeekpaySecret && s.hasLeekpayWebhook)}
+        <label class="field"><span>Clé secrète LeekPay ${state(s.hasLeekpaySecret)}</span><input type="password" name="leekpay_secret_key" placeholder="${s.hasLeekpaySecret ? 'Laisser vide pour conserver' : 'sk_live_…'}" autocomplete="new-password"></label>
+        <label class="field"><span>Secret webhook LeekPay ${state(s.hasLeekpayWebhook)}</span><input type="password" name="leekpay_webhook_secret" placeholder="${s.hasLeekpayWebhook ? 'Laisser vide pour conserver' : 'whsec_…'}" autocomplete="new-password"></label>
+        ${s.leekpayTest ? html`<div class="alert warning">${icon('alert')}<span>Clé LeekPay de test : ces paiements ne sont pas réels. Ne livrez pas ces commandes.</span></div>` : ''}
+        <p class="muted">Webhook à déclarer chez LeekPay :</p>
+        <p class="code">${publicUrl}/webhooks/leekpay</p>
+        ${confirmFields(ctx)}
+        <button type="submit" class="btn primary">Enregistrer</button>
+      </form>
+    </section>
     <div class="grid-2">
       <section class="panel">
         <h2>${icon('key')}Identifiants AfribaPay</h2>
@@ -510,6 +565,7 @@ export function settingsPage(ctx, { s, publicUrl, testResult }) {
           <label class="field"><span>Clé API ${state(s.hasApiKey)}</span><input type="password" name="api_key" placeholder="${s.hasApiKey ? 'Laisser vide pour conserver' : 'Coller la clé API'}" autocomplete="new-password"></label>
           <label class="field"><span>Clé marchand ${state(s.hasMerchantKey)}</span><input type="password" name="merchant_key" placeholder="${s.hasMerchantKey ? 'Laisser vide pour conserver' : 'Coller la clé marchand'}" autocomplete="new-password"></label>
           <label class="field"><span>Montant maximum par payout <em>facultatif</em></span><input name="max_amount" value="${s.maxAmount}" inputmode="numeric" pattern="[0-9]*" placeholder="Sans limite"></label>
+          ${confirmFields(ctx)}
           <button type="submit" class="btn primary">Enregistrer</button>
         </form>
       </section>
@@ -568,7 +624,7 @@ export function adminsPage(ctx, { admins, error }) {
 const ACTION_LABELS = {
   'connexion': 'Connexion', 'connexion.echec': 'Échec de connexion', 'connexion.2fa.echec': 'Code 2FA incorrect', 'deconnexion': 'Déconnexion',
   'admin.installation': 'Installation', 'admin.ajout': 'Administrateur ajouté', 'admin.desactivation': 'Administrateur désactivé', 'admin.reactivation': 'Administrateur réactivé',
-  'parametres': 'Paramètres modifiés', 'mot_de_passe': 'Mot de passe changé', '2fa.activation': '2FA activée', '2fa.desactivation': '2FA désactivée',
+  'parametres': 'Paramètres modifiés', 'parametres.refus': 'Modification refusée', 'commande.statut': 'Commande mise à jour', 'mot_de_passe': 'Mot de passe changé', '2fa.activation': '2FA activée', '2fa.desactivation': '2FA désactivée',
   'payout.envoi': 'Payout envoyé', 'payout.reponse': 'Réponse AfribaPay', 'payout.erreur': 'Erreur AfribaPay', 'payout.statut': 'Statut mis à jour', 'payout.refus': 'Confirmation refusée',
   'notification.rejetee': 'Notification rejetée', 'notification.incoherente': 'Notification incohérente', 'notification.ignoree': 'Notification ignorée'
 };

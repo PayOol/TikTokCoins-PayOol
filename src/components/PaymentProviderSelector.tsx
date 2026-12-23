@@ -1,19 +1,19 @@
 import { useTranslation } from 'react-i18next';
 import { CreditCard } from 'lucide-react';
-import { PaymentProviderType, getEnabledProviders, getProviderConfig } from '../utils/paymentProviders';
+import { PaymentProviderType, getProviderConfig } from '../utils/paymentProviders';
 
 interface PaymentProviderSelectorProps {
-  selectedProvider: PaymentProviderType;
+  providers: PaymentProviderType[];
+  selectedProvider: PaymentProviderType | null;
   onProviderChange: (provider: PaymentProviderType) => void;
 }
 
-export function PaymentProviderSelector({ selectedProvider, onProviderChange }: PaymentProviderSelectorProps) {
+export function PaymentProviderSelector({ providers, selectedProvider, onProviderChange }: PaymentProviderSelectorProps) {
   const { t } = useTranslation();
-  const enabledProviders = getEnabledProviders();
 
   // Afficher le sélecteur même s'il n'y a qu'un seul fournisseur
   // (pour que l'utilisateur voie toujours quelle méthode de paiement est utilisée)
-  if (enabledProviders.length === 0) {
+  if (providers.length === 0) {
     return null; // Ne rien afficher si aucun fournisseur n'est activé
   }
 
@@ -35,7 +35,7 @@ export function PaymentProviderSelector({ selectedProvider, onProviderChange }: 
       </div>
       
       <div className="grid grid-cols-2 gap-3">
-        {enabledProviders.map((provider) => (
+        {providers.map((provider) => (
           <button
             type="button"
             key={provider}

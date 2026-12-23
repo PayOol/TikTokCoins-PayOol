@@ -1,5 +1,7 @@
 # Architecture du projet
 
+> **Paiements : section dépassée.** Le Worker Cloudflare est fermé, voir [PAYMENT_PROVIDERS.md](PAYMENT_PROVIDERS.md).
+
 Ce document decrit l'architecture actuellement presente dans le depot.
 
 ## Point important

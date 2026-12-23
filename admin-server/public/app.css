@@ -472,3 +472,8 @@ input.otp { font-size: 1.5rem; letter-spacing: .3em; text-align: center; font-va
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
+
+.check { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.check input { width: 20px; height: 20px; flex: none; margin: 0; }
+.check .badge { margin-left: auto; }
+.segmented label { position: relative; }

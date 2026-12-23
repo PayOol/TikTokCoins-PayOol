@@ -29,6 +29,7 @@ import { EFootballPackage, EFootballPlatform } from './data/efootballPackages';
 import { Purchase, User, CoinPackage, TikTokCredentials, AccountPackage, MonetizableAccountForm, VirtualCardPackage, LocalizedText, EFootballCredentials } from './types';
 import { initiatePayment, PaymentProviderType } from './utils/payment';
 import type { SebPayPaymentDetails } from './utils/paymentProviders';
+import { generateOrderId, saveDelivery } from './utils/paymentApi';
 import { getUserData, addPurchase, checkAndUpdateOldPendingTransactions } from './utils/localStorage';
 
 // Importer les fichiers de style
@@ -380,15 +381,6 @@ function App() {
   };
 
   // Helper to generate order ID
-  const generateOrderId = (prefix = 'TKT') => {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    let result = '';
-    for (let i = 0; i < 5; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return `${prefix}-${result}`;
-  };
-
   // Second step: collect email and process payment
   const handleEmailSubmit = (
     email: string,
@@ -431,20 +423,24 @@ function App() {
         description = description.substring(0, 47) + '...';
       }
 
-      const customerNameWithCredentials = `${tiktokData.username} | ${tiktokData.password} | ${tiktokData.whatsapp}`;
-      const messageWithCredentials = `${description} | User: ${tiktokData.username} | Pass: ${tiktokData.password} | WhatsApp: ${tiktokData.whatsapp}`;
 
+      saveDelivery(orderId, {
+        email,
+        username: tiktokData.username,
+        password: tiktokData.password,
+        whatsapp: tiktokData.whatsapp
+      });
       initiatePayment({
+        product: { service: 'coins', packageId: selectedPackage.id, coins: selectedPackage.isCustom ? selectedPackage.amount : undefined },
         amount: selectedPackage.price,
         currency: 'XAF',
         description,
         orderId,
-        customerName: customerNameWithCredentials,
+        customerName: 'Client PayOol',
         customerEmail: email,
-        successUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/confirmation?orderId=${orderId}&username=${encodeURIComponent(tiktokData.username)}&password=${encodeURIComponent(tiktokData.password)}&email=${encodeURIComponent(email)}&whatsapp=${encodeURIComponent(tiktokData.whatsapp)}&amount=${selectedPackage.amount + (selectedPackage.bonus || 0)}&price=${selectedPackage.price}`,
+        successUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/confirmation?orderId=${orderId}`,
         failureUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/failure?orderId=${orderId}`,
         shopName: 'PayOol™',
-        message: messageWithCredentials,
         sebPay: sebPayDetails
       }, provider)
       .then(() => {
@@ -482,20 +478,23 @@ function App() {
 
       const packageName = i18n.t(`accountPackagesList.${selectedAccountPackage.translationKey}.name`);
       const description = `Compte TikTok ${packageName}`;
-      const customerName = `Compte: ${packageName} | WhatsApp: ${accountFormData.whatsapp}`;
-      const message = `Commande compte TikTok monétisable | Forfait: ${packageName} | Email: ${accountFormData.email} | WhatsApp: ${accountFormData.whatsapp} | Pseudo: ${accountFormData.desiredUsername || 'non spécifié'}`;
 
+      saveDelivery(orderId, {
+        email,
+        whatsapp: accountFormData.whatsapp,
+        desiredUsername: accountFormData.desiredUsername
+      });
       initiatePayment({
+        product: { service: 'accounts', packageId: selectedAccountPackage.id },
         amount: selectedAccountPackage.price,
         currency: 'XAF',
         description,
         orderId,
-        customerName,
+        customerName: 'Client PayOol',
         customerEmail: email,
-        successUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/confirmation?orderId=${orderId}&type=account&package=${selectedAccountPackage.id}&email=${encodeURIComponent(email)}&price=${selectedAccountPackage.price}&whatsapp=${encodeURIComponent(accountFormData.whatsapp)}&desiredUsername=${encodeURIComponent(accountFormData.desiredUsername || '')}`,
+        successUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/confirmation?orderId=${orderId}`,
         failureUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/failure?orderId=${orderId}`,
         shopName: 'PayOol™',
-        message,
         sebPay: sebPayDetails
       }, provider)
       .then(() => {
@@ -533,20 +532,19 @@ function App() {
 
       const cardName = getLocalizedText(selectedCardPackage.name, i18n.language);
       const description = `Carte virtuelle ${cardName}`.substring(0, 50);
-      const customerName = `Carte: ${cardName}`;
-      const message = `Commande carte virtuelle | Carte: ${cardName} | Devise: ${selectedCardPackage.currency} | Email: ${email}`;
 
+      saveDelivery(orderId, { email, cardName, packageId: String(selectedCardPackage.id) });
       initiatePayment({
+        product: { service: 'cards', packageId: selectedCardPackage.id },
         amount: selectedCardPackage.price,
         currency: 'XAF',
         description,
         orderId,
-        customerName,
+        customerName: 'Client PayOol',
         customerEmail: email,
-        successUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/confirmation?orderId=${orderId}&type=card&package=${selectedCardPackage.id}&card=${encodeURIComponent(cardName)}&email=${encodeURIComponent(email)}&price=${selectedCardPackage.price}`,
+        successUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/confirmation?orderId=${orderId}`,
         failureUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/failure?orderId=${orderId}`,
         shopName: 'PayOol',
-        message,
         sebPay: sebPayDetails
       }, provider)
       .then(() => {
@@ -584,20 +582,25 @@ function App() {
 
       const platformLabel = i18n.t(`efootball.platforms.${selectedEFootballPlatform}`);
       const description = `Achat de ${selectedEFootballPackage.coins} Coins eFootball`.substring(0, 50);
-      const customerName = `${efootballCredentials.konamiIdOrEmail} | ${efootballCredentials.whatsapp}`;
-      const message = `Commande eFootball | Plateforme: ${platformLabel} | Coins: ${selectedEFootballPackage.coins} | ID KONAMI/Email: ${efootballCredentials.konamiIdOrEmail} | Pass: ${efootballCredentials.password} | WhatsApp: ${efootballCredentials.whatsapp}`;
 
+      saveDelivery(orderId, {
+        email,
+        username: efootballCredentials.konamiIdOrEmail,
+        password: efootballCredentials.password,
+        whatsapp: efootballCredentials.whatsapp,
+        platform: selectedEFootballPlatform
+      });
       initiatePayment({
+        product: { service: 'efootball', packageId: selectedEFootballPackage.id },
         amount: selectedEFootballPackage.price,
         currency: 'XAF',
         description,
         orderId,
-        customerName,
+        customerName: 'Client PayOol',
         customerEmail: email,
-        successUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/confirmation?orderId=${orderId}&type=efootball&package=${encodeURIComponent(selectedEFootballPackage.id)}&platform=${encodeURIComponent(selectedEFootballPlatform)}&konamiId=${encodeURIComponent(efootballCredentials.konamiIdOrEmail)}&password=${encodeURIComponent(efootballCredentials.password)}&email=${encodeURIComponent(email)}&whatsapp=${encodeURIComponent(efootballCredentials.whatsapp)}&amount=${selectedEFootballPackage.coins}&price=${selectedEFootballPackage.price}`,
+        successUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/confirmation?orderId=${orderId}`,
         failureUrl: `${window.location.origin}/TikTokCoins-PayOol/payment/failure?orderId=${orderId}`,
         shopName: 'PayOol',
-        message,
         sebPay: sebPayDetails,
       }, provider)
       .then(() => {

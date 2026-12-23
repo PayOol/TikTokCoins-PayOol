@@ -34,6 +34,16 @@ export async function readForm(req) {
   return form;
 }
 
+export async function readJson(req) {
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw new HttpError(415, 'Format non pris en charge.');
+  const body = (await readBody(req)).toString('utf8');
+  try { return JSON.parse(body); } catch { throw new HttpError(400, 'Requête illisible.'); }
+}
+
+export function sendJson(res, status, data) {
+  send(res, status, JSON.stringify(data), { 'Content-Type': 'application/json; charset=utf-8' });
+}
+
 export function parseCookies(req) {
   const out = {};
   for (const part of (req.headers.cookie || '').split(';')) {

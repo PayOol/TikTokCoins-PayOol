@@ -62,7 +62,31 @@ const MIGRATIONS = [
      action TEXT NOT NULL,
      details TEXT,
      ip TEXT
-   );`
+   );`,
+  // Commandes du site (aucun identifiant TikTok ou Konami n'est enregistré).
+  `CREATE TABLE orders (
+     order_id TEXT PRIMARY KEY,
+     gateway TEXT NOT NULL,
+     gateway_id TEXT,
+     environment TEXT NOT NULL,
+     service TEXT NOT NULL,
+     package_id TEXT NOT NULL,
+     label TEXT NOT NULL,
+     coins INTEGER,
+     price INTEGER NOT NULL,
+     amount INTEGER NOT NULL,
+     currency TEXT NOT NULL,
+     email TEXT NOT NULL,
+     country TEXT,
+     operator TEXT,
+     status TEXT NOT NULL,
+     error TEXT,
+     checked_ms INTEGER,
+     created_at TEXT NOT NULL DEFAULT (datetime('now')),
+     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+     paid_at TEXT
+   );
+   CREATE INDEX orders_created ON orders(created_at);`
 ];
 
 export function openDb(path) {

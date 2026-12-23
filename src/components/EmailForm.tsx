@@ -2,7 +2,8 @@ import { useState, useEffect, ChangeEvent, FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ArrowRight, X, Loader2 } from 'lucide-react';
 import { PaymentProviderSelector } from './PaymentProviderSelector';
-import { PaymentProviderType, getDefaultProvider } from '../utils/payment';
+import { PaymentProviderType } from '../utils/payment';
+import { fetchGateways } from '../utils/paymentApi';
 
 interface Props {
   onSubmit: (email: string, provider: PaymentProviderType) => void;
@@ -22,8 +23,21 @@ export function EmailFormModal({ onSubmit, onCancel, isLoading = false, packageA
   const [email, setEmail] = useState(defaultEmail);
   const [isValid, setIsValid] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [selectedProvider, setSelectedProvider] = useState<PaymentProviderType>(getDefaultProvider());
+  // null : liste pas encore reçue du serveur
+  const [providers, setProviders] = useState<PaymentProviderType[] | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<PaymentProviderType | null>(null);
   const [touched, setTouched] = useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+    fetchGateways().catch(() => []).then((gateways) => {
+      if (!isMounted) return;
+      const available = gateways as PaymentProviderType[];
+      setProviders(available);
+      setSelectedProvider(available[0] || null);
+    });
+    return () => { isMounted = false; };
+  }, []);
 
   useEffect(() => {
     if (defaultEmail) {
@@ -50,7 +64,7 @@ export function EmailFormModal({ onSubmit, onCancel, isLoading = false, packageA
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (isValid && !isSubmitting && !isLoading) {
+    if (isValid && selectedProvider && !isSubmitting && !isLoading) {
       setIsSubmitting(true);
       onSubmit(email, selectedProvider);
     }
@@ -114,7 +128,11 @@ export function EmailFormModal({ onSubmit, onCancel, isLoading = false, packageA
           </div>
           
           {/* Payment Provider Selector - Après l'email */}
+          {providers?.length === 0 && (
+            <p role="alert" className="text-sm text-red-400">{t('paymentCheck.noGateway')}</p>
+          )}
           <PaymentProviderSelector
+            providers={providers || []}
             selectedProvider={selectedProvider}
             onProviderChange={setSelectedProvider}
           />
@@ -123,7 +141,7 @@ export function EmailFormModal({ onSubmit, onCancel, isLoading = false, packageA
             <button
               type="submit"
               className="tiktok-button w-full flex items-center justify-center gap-2 relative text-sm sm:text-base py-2.5 sm:py-3"
-              disabled={!isValid || isSubmitting || isLoading}
+              disabled={!isValid || !selectedProvider || isSubmitting || isLoading}
             >
               {(isSubmitting || isLoading) ? (
                 <>

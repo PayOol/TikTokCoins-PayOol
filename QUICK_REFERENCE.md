@@ -1,5 +1,7 @@
 # Reference rapide - Paiements PayOol
 
+> **Paiements : section dépassée.** Le Worker Cloudflare est fermé, voir [PAYMENT_PROVIDERS.md](PAYMENT_PROVIDERS.md).
+
 ## Etat actuel
 
 Fichier de configuration:

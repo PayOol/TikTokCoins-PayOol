@@ -11,7 +11,9 @@ import {
 } from './auth.js';
 import { createAfribaPay, AfribaPayError } from './afribapay.js';
 import { createPayoutService, validatePayout, newOrderId, isOrderId } from './payouts.js';
-import { HttpError, readBody, readForm, parseCookies, send, sendHtml, redirect, clientIp } from './http.js';
+import { createLeekPay, SECRET_KEY, WEBHOOK_SECRET } from './leekpay.js';
+import { createPaymentService, createRates } from './payments.js';
+import { HttpError, readBody, readForm, readJson, sendJson, parseCookies, send, sendHtml, redirect, clientIp } from './http.js';
 import * as V from './views.js';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -35,6 +37,19 @@ const afribapay = createAfribaPay(() => ({
   apiKey: settings.getSecret('afribapay_api_key'),
   merchantKey: settings.getSecret('afribapay_merchant_key')
 }));
+
+const leekpay = createLeekPay(() => ({
+  secretKey: settings.getSecret('leekpay_secret_key'),
+  webhookSecret: settings.getSecret('leekpay_webhook_secret')
+}), { apiUrl: process.env.LEEKPAY_API_URL || undefined });
+
+// Sites autorisés à créer des paiements → adresse où le client revient après LeekPay.
+const SITE_URL = 'https://payool.github.io/TikTokCoins-PayOol';
+const ORIGINS = new Map([
+  ['https://payool.github.io', SITE_URL],
+  ['https://localhost', SITE_URL], // application Android (Capacitor)
+  ...(process.env.DEV_ORIGIN ? [[process.env.DEV_ORIGIN, `${process.env.DEV_ORIGIN}/TikTokCoins-PayOol`]] : [])
+]);
 
 const q = {
   adminCount: db.prepare('SELECT COUNT(*) AS n FROM admins'),
@@ -61,6 +76,8 @@ const q = {
 const audit = (admin, action, details, ip) => q.audit.run(admin?.id ?? null, admin?.username ?? null, action, details ?? null, ip ?? null);
 const payouts = createPayoutService({ db, afribapay, audit, publicUrl: PUBLIC_URL });
 
+const payments = createPaymentService({ db, settings, afribapay, leekpay, rates: createRates(process.env.RATES_URL || undefined), audit, publicUrl: PUBLIC_URL });
+
 // Code d'installation : n'existe que tant qu'aucun administrateur n'est créé.
 let setupCode = null;
 if (q.adminCount.get().n === 0) {
@@ -71,6 +88,8 @@ if (q.adminCount.get().n === 0) {
 const loginByIp = createLimiter({ max: 10, windowMs: 15 * 60 * 1000 });
 const loginByUser = createLimiter({ max: 5, windowMs: 15 * 60 * 1000 });
 const sensitiveByAdmin = createLimiter({ max: 8, windowMs: 15 * 60 * 1000 });
+const ordersByIp = createLimiter({ max: 30, windowMs: 15 * 60 * 1000 });
+const readsByIp = createLimiter({ max: 600, windowMs: 15 * 60 * 1000 });
 const lastTotpCounter = new Map(); // anti-rejeu d'un même code TOTP
 
 function checkTotp(admin, code) {
@@ -132,8 +151,25 @@ function getSettingsView() {
     apiUser: settings.get('afribapay_api_user'),
     hasApiKey: settings.has('afribapay_api_key'),
     hasMerchantKey: settings.has('afribapay_merchant_key'),
-    maxAmount: settings.get('max_payout_amount')
+    maxAmount: settings.get('max_payout_amount'),
+    hasLeekpaySecret: settings.has('leekpay_secret_key'),
+    hasLeekpayWebhook: settings.has('leekpay_webhook_secret'),
+    leekpayTest: leekpay.environment() === 'sandbox',
+    gateways: { afribapay: payments.switchedOn('afribapay'), leekpay: payments.switchedOn('leekpay') },
+    active: payments.enabled()
   };
+}
+
+// Mot de passe (et code 2FA s'il est activé) redemandés avant de toucher aux clés ou aux passerelles.
+async function sensitiveProblem(ctx, form, ip) {
+  const key = `sensitive:${ctx.admin.id}`;
+  if (sensitiveByAdmin.blocked(key)) return 'Trop de tentatives. Réessayez dans 15 minutes.';
+  const ok = (await verifyPassword(String(form.password || ''), ctx.admin.password_hash))
+    && (!ctx.admin.totp_enabled || checkTotp(ctx.admin, form.code));
+  if (ok) { sensitiveByAdmin.reset(key); return null; }
+  sensitiveByAdmin.hit(key);
+  audit(ctx.admin, 'parametres.refus', 'Mot de passe ou code 2FA incorrect', ip);
+  return ctx.admin.totp_enabled ? 'Mot de passe ou code 2FA incorrect.' : 'Mot de passe incorrect.';
 }
 const maxAmount = () => Number(settings.get('max_payout_amount')) || 0;
 const errMsg = (e) => (e instanceof AfribaPayError ? e.message : 'Erreur inattendue. Réessayez.');
@@ -374,6 +410,8 @@ route('GET', '/settings', (ctx, res) => {
 route('POST', '/settings', async (ctx, res, req) => {
   const form = await readForm(req);
   requireCsrf(ctx, form);
+  const problem = await sensitiveProblem(ctx, form, clientIp(req));
+  if (problem) return back(res, '/settings', 'error', problem);
   const changes = [];
   const env = form.environment === 'sandbox' ? 'sandbox' : 'production';
   if (env !== settings.get('afribapay_environment', 'production')) { settings.set('afribapay_environment', env); changes.push(`environnement=${env}`); }
@@ -387,6 +425,44 @@ route('POST', '/settings', async (ctx, res, req) => {
   afribapay.resetCache();
   if (changes.length) audit(ctx.admin, 'parametres', `Modifié : ${changes.join(', ')}`, clientIp(req));
   back(res, '/settings', 'success', changes.length ? 'Paramètres enregistrés.' : 'Aucun changement.');
+});
+
+route('POST', '/settings/gateways', async (ctx, res, req) => {
+  const form = await readForm(req);
+  requireCsrf(ctx, form);
+  const ip = clientIp(req);
+  const problem = await sensitiveProblem(ctx, form, ip);
+  if (problem) return back(res, '/settings', 'error', problem);
+  const secretKey = String(form.leekpay_secret_key || '').trim();
+  const webhookSecret = String(form.leekpay_webhook_secret || '').trim();
+  if (secretKey && !SECRET_KEY.test(secretKey)) return back(res, '/settings', 'error', 'Clé secrète LeekPay invalide : elle commence par sk_live_ (ou sk_test_ pour un essai).');
+  if (webhookSecret && !WEBHOOK_SECRET.test(webhookSecret)) return back(res, '/settings', 'error', 'Secret webhook LeekPay invalide : il commence par whsec_.');
+  const on = { afribapay: form.gateway_afribapay === '1', leekpay: form.gateway_leekpay === '1' };
+  if (on.leekpay && !((secretKey || settings.has('leekpay_secret_key')) && (webhookSecret || settings.has('leekpay_webhook_secret')))) {
+    return back(res, '/settings', 'error', 'Renseignez la clé secrète et le secret webhook avant d’activer LeekPay.');
+  }
+  const changes = [];
+  if (secretKey) { settings.setSecret('leekpay_secret_key', secretKey); changes.push('clé secrète LeekPay'); }
+  if (webhookSecret) { settings.setSecret('leekpay_webhook_secret', webhookSecret); changes.push('secret webhook LeekPay'); }
+  for (const name of Object.keys(on)) {
+    if (payments.switchedOn(name) === on[name]) continue;
+    settings.set(`gateway_${name}`, on[name] ? '1' : '0');
+    changes.push(`${name} ${on[name] ? 'activé' : 'désactivé'}`);
+  }
+  if (changes.length) audit(ctx.admin, 'parametres', `Modifié : ${changes.join(', ')}`, ip);
+  if (!payments.enabled().length) return back(res, '/settings', 'warning', 'Enregistré, mais aucun moyen de paiement n’est actif : le site ne peut rien vendre.');
+  back(res, '/settings', 'success', changes.length ? 'Moyens de paiement enregistrés.' : 'Aucun changement.');
+});
+
+// Commandes du site
+route('GET', '/orders', (ctx, res) => {
+  const status = Object.hasOwn(V.ORDER_STATUS, ctx.query.get('status') || '') ? ctx.query.get('status') : '';
+  const search = String(ctx.query.get('q') || '').trim().slice(0, 60);
+  const page = Math.max(1, Number.parseInt(ctx.query.get('page') || '1', 10) || 1);
+  const like = `%${search.replace(/[%_]/g, '')}%`;
+  const rows = db.prepare(`SELECT * FROM orders WHERE (? = '' OR status = ?) AND (order_id LIKE ? OR email LIKE ?)
+    ORDER BY created_at DESC, rowid DESC LIMIT 51 OFFSET ?`).all(status, status, like, like, (page - 1) * 50);
+  sendHtml(res, 200, V.ordersPage(ctx, { orders: rows.slice(0, 50), status, q: search, page, hasNext: rows.length > 50 }));
 });
 
 route('POST', '/settings/test', async (ctx, res, req) => {
@@ -501,6 +577,75 @@ route('POST', '/security/password', async (ctx, res, req) => {
   back(res, '/security', 'success', 'Mot de passe changé.');
 });
 
+// ── API publique du site ──
+
+const publicOrder = (o) => ({
+  orderId: o.order_id, status: o.status === 'review' ? 'pending' : o.status, gateway: o.gateway,
+  service: o.service, label: o.label, coins: o.coins, price: o.price, amount: o.amount, currency: o.currency
+});
+const limitReads = (req) => {
+  const ip = clientIp(req);
+  if (readsByIp.blocked(ip)) throw new HttpError(429, 'Trop de requêtes. Réessayez dans quelques minutes.');
+  readsByIp.hit(ip);
+};
+
+route('GET', '/api/gateways', (ctx, res, req) => {
+  limitReads(req);
+  sendJson(res, 200, { gateways: payments.enabled() });
+}, { auth: false });
+
+route('GET', '/api/afribapay/countries', async (ctx, res, req) => {
+  limitReads(req);
+  if (!payments.enabled().includes('afribapay')) throw new HttpError(409, 'AfribaPay est désactivé.');
+  let data;
+  try { data = await afribapay.countries(); } catch (error) {
+    console.error('Pays AfribaPay :', error.message);
+    throw new HttpError(503, 'AfribaPay est momentanément indisponible. Réessayez plus tard ou choisissez un autre moyen de paiement.');
+  }
+  sendJson(res, 200, { data });
+}, { auth: false });
+
+route('POST', '/api/orders', async (ctx, res, req) => {
+  const siteUrl = ORIGINS.get(req.headers.origin);
+  if (!siteUrl) throw new HttpError(403, 'Origine non autorisée.');
+  const ip = clientIp(req);
+  if (ordersByIp.blocked(ip)) throw new HttpError(429, 'Trop de commandes. Réessayez dans 15 minutes.');
+  ordersByIp.hit(ip);
+  const { order, paymentUrl } = await payments.create(await readJson(req), siteUrl);
+  sendJson(res, 201, { order: publicOrder(order), paymentUrl });
+}, { auth: false });
+
+route('GET', /^\/api\/orders\/([A-Z0-9-]{1,40})$/, async (ctx, res, req, m) => {
+  limitReads(req);
+  let order = payments.get(m[1]);
+  if (!order) throw new HttpError(404, 'Commande inconnue.');
+  // Passerelle injoignable : la commande reste « en attente », jamais « payée ».
+  try { order = await payments.verify(order); } catch (error) { console.error(`Statut ${order.order_id} : ${error.message}`); }
+  sendJson(res, 200, { order: publicOrder(order) });
+}, { auth: false });
+
+// Une notification signée ne fait que déclencher une vérification auprès de la passerelle.
+async function verifyFromWebhook(res, order) {
+  try { await payments.verify(order, { force: true }); } catch (error) {
+    console.error(`Notification ${order.order_id} : ${error.message}`);
+    return send(res, 503, 'Retry later', { 'Content-Type': 'text/plain' });
+  }
+  send(res, 200, 'OK', { 'Content-Type': 'text/plain' });
+}
+
+route('POST', '/webhooks/leekpay', async (ctx, res, req) => {
+  const raw = await readBody(req, 64 * 1024);
+  if (!leekpay.verifySignature(raw, req.headers['x-leekpay-signature-v2'])) {
+    audit(null, 'notification.rejetee', 'LeekPay : signature absente ou invalide', clientIp(req));
+    return send(res, 401, 'Invalid signature', { 'Content-Type': 'text/plain' });
+  }
+  let event;
+  try { event = JSON.parse(raw.toString('utf8')); } catch { return send(res, 400, 'Invalid JSON', { 'Content-Type': 'text/plain' }); }
+  const order = payments.get(event?.data?.metadata?.order_id);
+  if (order?.gateway !== 'leekpay') return send(res, 404, 'Unknown order', { 'Content-Type': 'text/plain' });
+  await verifyFromWebhook(res, order);
+}, { auth: false });
+
 // Notification AfribaPay (webhook public, signature HMAC obligatoire)
 route('POST', '/webhooks/afribapay', async (ctx, res, req) => {
   const raw = await readBody(req, 64 * 1024);
@@ -512,6 +657,8 @@ route('POST', '/webhooks/afribapay', async (ctx, res, req) => {
   }
   let payload;
   try { payload = JSON.parse(raw.toString('utf8')); } catch { return send(res, 400, 'Invalid JSON', { 'Content-Type': 'text/plain' }); }
+  const order = payments.get((payload?.data || payload)?.order_id);
+  if (order?.gateway === 'afribapay') return verifyFromWebhook(res, order);
   payouts.handleNotification(payload, ip);
   send(res, 200, 'OK', { 'Content-Type': 'text/plain' });
 }, { auth: false });
@@ -525,6 +672,15 @@ const server = createServer(async (req, res) => {
   if (req.method === 'GET' && STATIC[path]) {
     const [type, body] = STATIC[path];
     return send(res, 200, body, { 'Content-Type': type, 'Cache-Control': 'public, max-age=3600' });
+  }
+
+  const isApi = path.startsWith('/api/');
+  if (isApi) {
+    res.setHeader('Vary', 'Origin');
+    if (ORIGINS.has(req.headers.origin)) res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+    if (req.method === 'OPTIONS') {
+      return send(res, 204, '', { 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' });
+    }
   }
 
   const ctx = { path, query: url.searchParams, flash: null, session: null, admin: null, environment: settings.get('afribapay_environment', 'production') };
@@ -553,6 +709,7 @@ const server = createServer(async (req, res) => {
   } catch (error) {
     const status = error instanceof HttpError ? error.status : 500;
     if (status === 500) console.error(error);
+    if (!res.headersSent && isApi) return sendJson(res, status, { error: status === 500 ? 'Erreur interne. Réessayez.' : error.message });
     if (!res.headersSent) {
       const authed = ctx.admin && !ctx.session?.pending_2fa;
       sendHtml(res, status, V.errorPage({ ...ctx, admin: authed ? ctx.admin : null }, status, status === 500 ? 'Erreur interne. Réessayez.' : error.message));
@@ -572,9 +729,12 @@ setInterval(() => {
 
 let refreshing = false;
 setInterval(async () => {
-  if (refreshing || !afribapay.isConfigured()) return;
+  if (refreshing) return;
   refreshing = true;
-  try { await payouts.refreshOpen(); } catch (e) { console.error('Vérification des payouts :', e.message); } finally { refreshing = false; }
+  try {
+    if (afribapay.isConfigured()) await payouts.refreshOpen();
+    await payments.refreshOpen();
+  } catch (e) { console.error('Vérification automatique :', e.message); } finally { refreshing = false; }
 }, 3 * 60 * 1000).unref();
 
 for (const sig of ['SIGTERM', 'SIGINT']) {

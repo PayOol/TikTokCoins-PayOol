@@ -21,6 +21,10 @@ n’autorise les payouts que par API, depuis une IP autorisée).
   vérification manuelle et vérification automatique toutes les 3 minutes.
   En cas de réponse incertaine, le payout passe « À vérifier » : ne pas renvoyer
   avant d’avoir vérifié.
+- **Commandes** : paiements du site, au prix de `src/catalog.js`, vérifiés auprès de la
+  passerelle. À consulter avant chaque livraison.
+- **Moyens de paiement** (Paramètres) : activer ou couper AfribaPay et LeekPay, clés LeekPay.
+  Mot de passe (et 2FA) redemandé.
 - **Paramètres** : identifiants AfribaPay saisis dans l’interface, chiffrés en base
   (AES-256-GCM, clé dans `/data/secret.key`), jamais réaffichés. Bouton de test.
 - **Administrateurs** et **journal d’activité**.
@@ -37,7 +41,8 @@ un double clic ou une coupure ne peut pas provoquer deux envois.
 - Adresse : **https://srv563641.hstgr.cloud** (nom d’hôte du VPS, aucun DNS à gérer).
 - nginx de l’hôte : `/etc/nginx/sites-available/srv563641.hstgr.cloud` (copie : `deploy/nginx-host.conf`),
   avec les snippets `tiktokcoins-admin-proxy.conf` et `cloudflare-only.conf` (copies dans `deploy/`).
-  Le même site sert le relais AfribaPay du Worker (`/afribapay/…`, réservé à Cloudflare).
+  Le même site sert l’ancien relais AfribaPay (`/afribapay/…`), limité à jeton, pays, encaissement et statut :
+  les payouts y sont refusés. Il n’est plus utilisé depuis la fermeture du Worker.
 
 Installation : au premier démarrage, un **code d’installation** est écrit dans les
 journaux (`docker logs tiktokcoins_admin`). Il permet de créer le premier
@@ -49,6 +54,14 @@ Mise à jour :
 cd /root/TikTokCoins-PayOol && git pull --ff-only origin main
 cd admin-server && docker compose up -d --build
 ```
+
+## Tests
+
+```bash
+cd admin-server && npm test
+```
+
+Vrai serveur, fausses passerelles : aucun appel réel.
 
 ## Développement local
 

@@ -1,3 +1,4 @@
+import { PAYMENT_API } from '../paymentApi';
 import { PaymentProviderType } from './types';
 
 /**
@@ -13,23 +14,26 @@ export interface ProviderConfig {
 }
 
 /**
- * Configuration for all payment providers
+ * Configuration for all payment providers.
+ *
+ * AfribaPay et LeekPay s'activent dans l'admin (Paramètres > Moyens de paiement du site) :
+ * le site demande la liste au serveur. Les autres ne sont pas gérés par le serveur ; ne pas les
+ * activer ici sans y ajouter d'abord le contrôle du prix et la vérification du paiement.
  */
 export const paymentProvidersConfig: Record<PaymentProviderType, ProviderConfig> = {
   [PaymentProviderType.AFRIBAPAY]: {
     type: PaymentProviderType.AFRIBAPAY,
-    apiKey: '', // Credentials are stored in the Cloudflare Worker proxy
+    apiKey: '', // Les clés sont chiffrées sur le serveur de paiement
     enabled: true,
     recommended: true,
-    proxyUrl: 'https://sebpay-proxy.sebpay-proxy.workers.dev/api/afribapay'
+    proxyUrl: `${PAYMENT_API}/afribapay`
   },
   [PaymentProviderType.SEBPAY]: {
     type: PaymentProviderType.SEBPAY,
     apiKey: '', // Credentials now in Cloudflare Worker proxy
     secretKey: '', // Credentials now in Cloudflare Worker proxy
     enabled: false,
-    recommended: false, 
-    proxyUrl: 'https://sebpay-proxy.sebpay-proxy.workers.dev/api/sebpay'
+    recommended: false
   },
   [PaymentProviderType.SOLEASPAY]: {
     type: PaymentProviderType.SOLEASPAY,
@@ -38,10 +42,8 @@ export const paymentProvidersConfig: Record<PaymentProviderType, ProviderConfig>
   },
   [PaymentProviderType.LEEKPAY]: {
     type: PaymentProviderType.LEEKPAY,
-    apiKey: 'pk_live_OlibyiLyNNrzsQjujN6Txhn7Eieorz9Q', // Public key is informational; REST checkout uses the Worker secret
-    enabled: false,
-    recommended: false,
-    proxyUrl: 'https://sebpay-proxy.sebpay-proxy.workers.dev/api/leekpay'
+    apiKey: '', // Les clés sont chiffrées sur le serveur de paiement
+    enabled: true
   },
   [PaymentProviderType.BKAPAY]: {
     type: PaymentProviderType.BKAPAY,

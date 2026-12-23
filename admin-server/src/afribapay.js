@@ -2,17 +2,20 @@
 // Les appels partent du VPS, dont l'IP est autorisée chez AfribaPay.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
-export const HOSTS = {
+// AFRIBAPAY_TEST_URL ne sert qu'aux tests automatiques.
+const TEST = process.env.AFRIBAPAY_TEST_URL;
+export const HOSTS = TEST ? { production: { api: TEST, payout: TEST }, sandbox: { api: TEST, payout: TEST } } : {
   production: { api: 'https://api.afribapay.com/v1', payout: 'https://api-payout.afribapay.com/v1' },
   sandbox: { api: 'https://api-sandbox.afribapay.com/v1', payout: 'https://api-payout-sandbox.afribapay.com/v1' }
 };
 
 export class AfribaPayError extends Error {
-  constructor(message, { httpStatus = 0, body = null, network = false } = {}) {
+  constructor(message, { httpStatus = 0, body = null, network = false, unavailable = false } = {}) {
     super(message);
     this.httpStatus = httpStatus;
     this.body = body;
     this.network = network;
+    this.unavailable = unavailable; // pas de jeton : la demande n'a jamais été transmise
   }
 }
 
@@ -26,6 +29,7 @@ function extractError(data, httpStatus) {
 
 export function createAfribaPay(getConfig) {
   let tokenCache = null; // { fingerprint, token, expiresAt }
+  let tokenFailure = null; // { fingerprint, error, at } : ne pas insister quand AfribaPay bloque l'IP
   let countriesCache = null; // { fingerprint, data, at }
 
   const fingerprint = (cfg) => createHash('sha256').update(`${cfg.environment}|${cfg.apiUser}|${cfg.apiKey}`).digest('hex');
@@ -65,12 +69,21 @@ export function createAfribaPay(getConfig) {
     if (!force && tokenCache && tokenCache.fingerprint === fp && tokenCache.expiresAt - 5 * 60 * 1000 > Date.now()) {
       return tokenCache.token;
     }
+    if (tokenFailure && tokenFailure.fingerprint === fp && Date.now() - tokenFailure.at < 60 * 1000) throw tokenFailure.error;
     const basic = Buffer.from(`${cfg.apiUser}:${cfg.apiKey}`).toString('base64');
-    const data = await call(`${HOSTS[cfg.environment].api}/token`, {
-      method: 'POST',
-      headers: { Authorization: `Basic ${basic}` },
-      body: {}
-    });
+    let data;
+    try {
+      data = await call(`${HOSTS[cfg.environment].api}/token`, {
+        method: 'POST',
+        headers: { Authorization: `Basic ${basic}` },
+        body: {}
+      });
+    } catch (e) {
+      const error = new AfribaPayError(e.message, { httpStatus: e.httpStatus, body: e.body, network: e.network, unavailable: true });
+      tokenFailure = { fingerprint: fp, error, at: Date.now() };
+      throw error;
+    }
+    tokenFailure = null;
     const d = data?.data || data || {};
     const value = d.access_token || d.token;
     if (!value) throw new AfribaPayError('AfribaPay n’a pas renvoyé de jeton d’accès.');
@@ -99,7 +112,7 @@ export function createAfribaPay(getConfig) {
       return Boolean(cfg.apiUser && cfg.apiKey && cfg.merchantKey);
     },
     environment() { return getConfig().environment; },
-    resetCache() { tokenCache = null; countriesCache = null; },
+    resetCache() { tokenCache = null; tokenFailure = null; countriesCache = null; },
 
     async countries() {
       const cfg = config();
@@ -134,6 +147,25 @@ export function createAfribaPay(getConfig) {
       };
       if (notifyUrl) body.notify_url = notifyUrl;
       const data = await authed('payout', '/pay/payout', { method: 'POST', body, timeoutMs: 60000 });
+      return data?.data || data || {};
+    },
+
+    // Encaissement Mobile Money (paiement d'un client du site).
+    async payin({ operator, country, phone, amount, currency, orderId, otpCode, notifyUrl }) {
+      const body = {
+        operator,
+        country,
+        phone_number: phone,
+        amount,
+        currency,
+        order_id: orderId,
+        reference_id: orderId,
+        merchant_key: config().merchantKey,
+        lang: 'fr',
+        notify_url: notifyUrl
+      };
+      if (otpCode) body.otp_code = otpCode;
+      const data = await authed('api', '/pay/payin', { method: 'POST', body, timeoutMs: 60000 });
       return data?.data || data || {};
     },
 

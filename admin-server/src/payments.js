@@ -1,0 +1,188 @@
+// Encaissements du site : création de commande au prix officiel, puis vérification auprès de la passerelle.
+// Les identifiants TikTok / Konami des clients ne passent jamais par ici.
+import { AfribaPayError } from './afribapay.js';
+import { resolveProduct } from './catalog.js';
+import { HttpError } from './http.js';
+
+export const GATEWAYS = ['afribapay', 'leekpay'];
+export const isPaymentOrderId = (v) => typeof v === 'string' && /^(TKT|CARD|EFB)-[A-Z0-9]{12}$/.test(v);
+
+const PREFIX = { coins: 'TKT', accounts: 'TKT', cards: 'CARD', efootball: 'EFB' };
+const RATES_TTL_MS = 6 * 60 * 60 * 1000;
+const MIN_CHECK_MS = 8000; // une vérification au plus toutes les 8 s par commande
+
+export function createRates(url = 'https://open.er-api.com/v6/latest/XAF') {
+  let cache = null;
+  return async () => {
+    if (cache && Date.now() - cache.at < RATES_TTL_MS) return cache.rates;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      const { rates } = await res.json();
+      if (res.ok && rates && Object.keys(rates).length) cache = { rates, at: Date.now() };
+    } catch { /* fournisseur en panne : on garde les derniers taux connus */ }
+    return cache?.rates || {};
+  };
+}
+
+function mapStatus(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (['success', 'successful', 'completed', 'paid', 'approved'].includes(s)) return 'success';
+  if (['cancelled', 'canceled'].includes(s)) return 'cancelled';
+  if (['failed', 'failure', 'rejected', 'declined', 'expired', 'error'].includes(s)) return 'failed';
+  return 'pending';
+}
+
+export function createPaymentService({ db, settings, afribapay, leekpay, rates, audit, publicUrl }) {
+  const byId = db.prepare('SELECT * FROM orders WHERE order_id = ?');
+  const insert = db.prepare(`INSERT INTO orders (order_id, gateway, environment, service, package_id, label, coins, price, amount, currency, email, country, operator, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`);
+  const setGatewayId = db.prepare("UPDATE orders SET gateway_id = ?, updated_at = datetime('now') WHERE order_id = ?");
+  // Une commande payée le reste.
+  const setStatus = db.prepare(`UPDATE orders SET status = ?, error = ?, updated_at = datetime('now'),
+    paid_at = CASE WHEN ? = 'success' THEN datetime('now') ELSE paid_at END WHERE order_id = ? AND status != 'success'`);
+  const setChecked = db.prepare('UPDATE orders SET checked_ms = ? WHERE order_id = ?');
+
+  const client = { afribapay, leekpay };
+  const switchedOn = (name) => settings.get(`gateway_${name}`, name === 'afribapay' ? '1' : '0') === '1';
+  const enabled = () => GATEWAYS.filter((name) => switchedOn(name) && client[name].isConfigured());
+
+  async function convert(price, currency) {
+    if (currency === 'XAF' || currency === 'XOF') return price;
+    const rate = Number((await rates())[currency]);
+    if (!(rate > 0)) throw new HttpError(503, `Le paiement en ${currency} est indisponible pour le moment.`);
+    return Math.max(1, Math.round(price * rate));
+  }
+
+  function change(order, status, error = null) {
+    if (order.status !== status && setStatus.run(status, error, status, order.order_id).changes) {
+      audit(null, 'commande.statut', `${order.order_id} : ${order.status} → ${status}${error ? ` (${error})` : ''}`, null);
+    }
+    return byId.get(order.order_id);
+  }
+
+  async function startAfribaPay(order, payer) {
+    let data;
+    try {
+      data = await afribapay.payin({
+        ...payer, amount: order.amount, currency: order.currency, orderId: order.order_id,
+        notifyUrl: `${publicUrl}/webhooks/afribapay`
+      });
+    } catch (error) {
+      const http = error instanceof AfribaPayError && !error.network ? error.httpStatus : 0;
+      const refused = error.unavailable || (http >= 400 && http < 500 && http !== 408 && http !== 409);
+      // Réponse incertaine : le client a peut-être reçu la demande sur son téléphone, on suit la commande.
+      if (!refused) {
+        console.error(`AfribaPay ${order.order_id} : ${error.message}`);
+        return null;
+      }
+      change(order, 'failed', String(error.message).slice(0, 300));
+      throw new HttpError(502, error.unavailable
+        ? 'AfribaPay est momentanément indisponible. Réessayez plus tard ou choisissez un autre moyen de paiement.'
+        : `AfribaPay a refusé le paiement : ${error.message}`);
+    }
+    if (data.transaction_id) setGatewayId.run(String(data.transaction_id), order.order_id);
+    const url = String(data.provider_link || data.payment_url || data.url || '');
+    return /^https:\/\//i.test(url) ? url : null;
+  }
+
+  async function startLeekPay(order, siteUrl) {
+    const page = (name) => `${siteUrl}/payment/${name}?orderId=${order.order_id}`;
+    try {
+      const checkout = await leekpay.createCheckout({
+        amount: order.amount,
+        currency: order.currency,
+        description: `${order.label} - PayOol (${order.order_id})`,
+        return_url: page('confirmation'),
+        cancel_url: `${page('failure')}&status=cancelled`,
+        webhook_url: `${publicUrl}/webhooks/leekpay`,
+        customer_email: order.email,
+        customer_name: 'Client PayOol',
+        metadata: { order_id: order.order_id, app: 'TikTokCoins' }
+      });
+      setGatewayId.run(checkout.id, order.order_id);
+      return checkout.paymentUrl;
+    } catch (error) {
+      console.error(`LeekPay ${order.order_id} : ${error.message}`);
+      change(order, 'failed', String(error.message).slice(0, 300));
+      throw new HttpError(502, 'LeekPay est momentanément indisponible. Réessayez plus tard.');
+    }
+  }
+
+  async function checkPayer(p) {
+    let countries;
+    try { countries = await afribapay.countries(); } catch {
+      throw new HttpError(503, 'AfribaPay est momentanément indisponible. Réessayez plus tard ou choisissez un autre moyen de paiement.');
+    }
+    const country = Object.values(countries).find((c) => c.country_code === p.country);
+    const entry = country && Object.entries(country.currencies || {}).find(([code]) => code === p.currency)?.[1];
+    if (!entry?.operators?.some((o) => o.operator_code === p.operator)) throw new HttpError(400, 'Pays ou opérateur invalide.');
+    if (!/^\d{8,15}$/.test(String(p.phone || ''))) throw new HttpError(400, 'Numéro de téléphone invalide.');
+    if (p.otpCode && !/^[A-Za-z0-9]{3,12}$/.test(String(p.otpCode))) throw new HttpError(400, 'Code OTP invalide.');
+    return { country: p.country, operator: p.operator, phone: String(p.phone), otpCode: p.otpCode ? String(p.otpCode) : '' };
+  }
+
+  const service = {
+    enabled,
+    switchedOn,
+    get: (orderId) => (isPaymentOrderId(orderId) ? byId.get(orderId) || null : null),
+
+    async create(input, siteUrl) {
+      const gateway = input?.gateway;
+      if (!enabled().includes(gateway)) throw new HttpError(409, 'Ce moyen de paiement est désactivé. Rechargez la page.');
+      const product = resolveProduct(input.product);
+      if (!product) throw new HttpError(400, 'Article inconnu. Rechargez la page.');
+      if (!isPaymentOrderId(input.orderId) || !input.orderId.startsWith(`${PREFIX[product.service]}-`)) throw new HttpError(400, 'Numéro de commande invalide.');
+      const email = String(input.email || '').trim();
+      if (email.length > 200 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) throw new HttpError(400, 'Adresse email invalide.');
+
+      const payer = gateway === 'afribapay' ? await checkPayer(input.payer || {}) : null;
+      const currency = payer ? input.payer.currency : 'XOF';
+      const amount = await convert(product.price, currency);
+      if (byId.get(input.orderId)) throw new HttpError(409, 'Cette commande existe déjà.');
+      // Enregistrée avant l'appel : aucun paiement ne peut exister sans trace.
+      insert.run(input.orderId, gateway, client[gateway].environment(), product.service, product.packageId, product.label, product.coins,
+        product.price, amount, currency, email, payer?.country || null, payer?.operator || null);
+      const order = byId.get(input.orderId);
+      const paymentUrl = payer ? await startAfribaPay(order, payer) : await startLeekPay(order, siteUrl);
+      return { order: byId.get(order.order_id), paymentUrl };
+    },
+
+    // La passerelle est la seule source de vérité. `force` : notification signée.
+    async verify(order, { force = false } = {}) {
+      if (order.status === 'success' || order.status === 'review') return order;
+      if (!force && (order.status !== 'pending' || Date.now() - (order.checked_ms || 0) < MIN_CHECK_MS)) return order;
+      // Un paiement de test ne peut jamais valider une commande réelle, et inversement.
+      if (order.environment !== client[order.gateway].environment()) return order;
+      if (order.gateway === 'leekpay' && !order.gateway_id) return order;
+      setChecked.run(Date.now(), order.order_id);
+
+      const data = order.gateway === 'leekpay'
+        ? await leekpay.checkout(order.gateway_id)
+        : await afribapay.status({ orderId: order.order_id });
+      const status = mapStatus(data.status);
+      if (status === 'pending') return order;
+      if (status !== 'success') return change(order, status, typeof data.message === 'string' ? data.message.slice(0, 300) : null);
+
+      // Contrôlés dès que la passerelle les renvoie.
+      const amount = order.gateway === 'leekpay' ? data.amount : data.original_amount;
+      const remoteId = order.gateway === 'leekpay' ? data.metadata?.order_id : data.order_id;
+      const mismatch = (amount != null && Number(amount) !== order.amount)
+        || (data.currency && data.currency !== order.currency)
+        || (remoteId && remoteId !== order.order_id);
+      return mismatch
+        ? change(order, 'review', 'Montant, devise ou commande différents chez la passerelle.')
+        : change(order, 'success');
+    },
+
+    // Rattrape les notifications perdues ; l'intervalle s'allonge avec l'âge de la commande.
+    async refreshOpen() {
+      const open = db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND created_at > datetime('now', '-1 day')
+        AND (checked_ms IS NULL OR (? - checked_ms) / 1000 > MAX(150, (strftime('%s', 'now') - strftime('%s', created_at)) / 4))
+        ORDER BY created_at DESC LIMIT 5`).all(Date.now());
+      for (const order of open) {
+        try { await service.verify(order); } catch (error) { console.error(`Vérification ${order.order_id} : ${error.message}`); }
+      }
+    }
+  };
+  return service;
+}

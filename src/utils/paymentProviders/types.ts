@@ -1,3 +1,5 @@
+import type { OrderProduct } from '../paymentApi';
+
 /**
  * Common payment parameters interface
  */
@@ -13,6 +15,7 @@ export interface PaymentParams {
   shopName?: string;
   message?: string;
   sebPay?: SebPayPaymentDetails;
+  product?: OrderProduct; // article commandé : le serveur en déduit le prix
 }
 
 /**
