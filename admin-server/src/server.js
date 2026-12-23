@@ -438,8 +438,8 @@ route('POST', '/settings/gateways', async (ctx, res, req) => {
   if (secretKey && !SECRET_KEY.test(secretKey)) return back(res, '/settings', 'error', 'Clé secrète LeekPay invalide : elle commence par sk_live_ (ou sk_test_ pour un essai).');
   if (webhookSecret && !WEBHOOK_SECRET.test(webhookSecret)) return back(res, '/settings', 'error', 'Secret webhook LeekPay invalide : il commence par whsec_.');
   const on = { afribapay: form.gateway_afribapay === '1', leekpay: form.gateway_leekpay === '1' };
-  if (on.leekpay && !((secretKey || settings.has('leekpay_secret_key')) && (webhookSecret || settings.has('leekpay_webhook_secret')))) {
-    return back(res, '/settings', 'error', 'Renseignez la clé secrète et le secret webhook avant d’activer LeekPay.');
+  if (on.leekpay && !secretKey && !settings.has('leekpay_secret_key')) {
+    return back(res, '/settings', 'error', 'Renseignez la clé secrète avant d’activer LeekPay.');
   }
   const changes = [];
   if (secretKey) { settings.setSecret('leekpay_secret_key', secretKey); changes.push('clé secrète LeekPay'); }

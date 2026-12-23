@@ -539,11 +539,11 @@ export function settingsPage(ctx, { s, publicUrl, testResult }) {
       <form method="post" action="/settings/gateways" class="form" autocomplete="off">
         ${csrfField(ctx)}
         ${toggle('afribapay', 'AfribaPay', s.hasApiKey && s.hasMerchantKey && s.apiUser)}
-        ${toggle('leekpay', 'LeekPay', s.hasLeekpaySecret && s.hasLeekpayWebhook)}
+        ${toggle('leekpay', 'LeekPay', s.hasLeekpaySecret)}
         <label class="field"><span>Clé secrète LeekPay ${state(s.hasLeekpaySecret)}</span><input type="password" name="leekpay_secret_key" placeholder="${s.hasLeekpaySecret ? 'Laisser vide pour conserver' : 'sk_live_…'}" autocomplete="new-password"></label>
-        <label class="field"><span>Secret webhook LeekPay ${state(s.hasLeekpayWebhook)}</span><input type="password" name="leekpay_webhook_secret" placeholder="${s.hasLeekpayWebhook ? 'Laisser vide pour conserver' : 'whsec_…'}" autocomplete="new-password"></label>
+        <label class="field"><span>Secret webhook LeekPay <em>facultatif</em> ${s.hasLeekpayWebhook ? state(true) : ''}</span><input type="password" name="leekpay_webhook_secret" placeholder="${s.hasLeekpayWebhook ? 'Laisser vide pour conserver' : 'whsec_…'}" autocomplete="new-password"></label>
         ${s.leekpayTest ? html`<div class="alert warning">${icon('alert')}<span>Clé LeekPay de test : ces paiements ne sont pas réels. Ne livrez pas ces commandes.</span></div>` : ''}
-        <p class="muted">Webhook à déclarer chez LeekPay :</p>
+        <p class="muted">Sans secret webhook, le serveur demande lui-même le statut à LeekPay : quand le client revient sur le site, puis automatiquement pendant 24 h. Avec un webhook, la confirmation est plus rapide. Adresse à déclarer chez LeekPay :</p>
         <p class="code">${publicUrl}/webhooks/leekpay</p>
         ${confirmFields(ctx)}
         <button type="submit" class="btn primary">Enregistrer</button>

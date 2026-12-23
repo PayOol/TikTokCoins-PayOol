@@ -94,7 +94,7 @@ export function createPaymentService({ db, settings, afribapay, leekpay, rates, 
         description: `${order.label} - PayOol (${order.order_id})`,
         return_url: page('confirmation'),
         cancel_url: `${page('failure')}&status=cancelled`,
-        webhook_url: `${publicUrl}/webhooks/leekpay`,
+        ...(leekpay.hasWebhook() ? { webhook_url: `${publicUrl}/webhooks/leekpay` } : {}),
         customer_email: order.email,
         customer_name: 'Client PayOol',
         metadata: { order_id: order.order_id, app: 'TikTokCoins' }
@@ -174,11 +174,11 @@ export function createPaymentService({ db, settings, afribapay, leekpay, rates, 
         : change(order, 'success');
     },
 
-    // Rattrape les notifications perdues ; l'intervalle s'allonge avec l'âge de la commande.
+    // Rattrape les notifications perdues ou absentes (LeekPay sans webhook) ; l'intervalle s'allonge avec l'âge de la commande.
     async refreshOpen() {
       const open = db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND created_at > datetime('now', '-1 day')
         AND (checked_ms IS NULL OR (? - checked_ms) / 1000 > MAX(150, (strftime('%s', 'now') - strftime('%s', created_at)) / 4))
-        ORDER BY created_at DESC LIMIT 5`).all(Date.now());
+        ORDER BY created_at DESC LIMIT 10`).all(Date.now());
       for (const order of open) {
         try { await service.verify(order); } catch (error) { console.error(`Vérification ${order.order_id} : ${error.message}`); }
       }

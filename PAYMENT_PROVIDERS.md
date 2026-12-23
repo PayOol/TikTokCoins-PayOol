@@ -14,10 +14,11 @@ AfribaPay, LeekPay → /webhooks/… (signature obligatoire) → le serveur inte
 Admin → **Paramètres** → **Moyens de paiement du site** : cocher ou décocher, saisir son mot de
 passe (et le code 2FA s'il est activé), enregistrer. L'effet est immédiat, sans redéploiement.
 
-LeekPay demande deux valeurs avant de pouvoir être activé :
+LeekPay :
 
-- la clé secrète `sk_live_…` ;
-- le secret webhook `whsec_…`, avec le webhook `https://srv563641.hstgr.cloud/webhooks/leekpay`.
+- clé secrète `sk_live_…` : obligatoire ;
+- secret webhook `whsec_…` : facultatif, avec le webhook `https://srv563641.hstgr.cloud/webhooks/leekpay`.
+  Sans lui, le serveur interroge LeekPay au retour du client, puis automatiquement pendant 24 h.
 
 Les clés sont chiffrées en base et ne sont jamais réaffichées. Ne jamais les écrire dans ce dépôt : il est public.
 

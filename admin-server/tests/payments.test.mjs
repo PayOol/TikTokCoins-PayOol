@@ -132,10 +132,20 @@ test('réglages : connexion et mot de passe obligatoires, clés jamais réaffich
   assert.equal((await form('/settings', { ...keys, password: PASSWORD })).flash.type, 'success');
   assert.deepEqual((await api('/gateways')).body.gateways, ['afribapay']);
 
-  assert.match((await gateways(true, true)).flash.text, /avant d’activer LeekPay/);
+  assert.match((await gateways(true, true)).flash.text, /clé secrète avant d’activer LeekPay/);
   assert.match((await gateways(true, true, { leekpay_secret_key: 'pk_live_1234567890123' })).flash.text, /invalide/);
   const secret = `sk_live_${'k'.repeat(24)}`;
-  assert.equal((await gateways(true, true, { leekpay_secret_key: secret, leekpay_webhook_secret: WHSEC })).flash.type, 'success');
+  // Sans secret webhook : activation possible, paiement confirmé en interrogeant LeekPay, webhooks refusés.
+  assert.equal((await gateways(true, true, { leekpay_secret_key: secret })).flash.type, 'success');
+  assert.deepEqual((await api('/gateways')).body.gateways, ['afribapay', 'leekpay']);
+  const input = { gateway: 'leekpay', orderId: orderId('CARD'), product: { service: 'cards', packageId: 2 }, email: 'client@example.com' };
+  assert.equal((await api('/orders', input)).status, 201);
+  assert.ok(!('webhook_url' in mock.checkouts.at(-1)));
+  mock.leek[input.orderId] = { status: 'paid' };
+  for (const header of [undefined, (raw) => sign(raw, undefined, '')]) assert.equal((await leekHook(input.orderId, header)).status, 401);
+  assert.equal((await api(`/orders/${input.orderId}`)).body.order.status, 'success');
+
+  assert.equal((await gateways(true, true, { leekpay_webhook_secret: WHSEC })).flash.type, 'success');
   assert.deepEqual((await api('/gateways')).body.gateways, ['afribapay', 'leekpay']);
   const html = await page('/settings');
   for (const value of [secret, WHSEC, API_KEY, 'mk_fictif']) assert.ok(!html.includes(value));

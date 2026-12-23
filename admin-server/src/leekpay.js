@@ -30,10 +30,9 @@ export function createLeekPay(getConfig, { apiUrl = 'https://leekpay.fr/api/v1' 
   }
 
   return {
-    isConfigured() {
-      const c = getConfig();
-      return Boolean(c.secretKey && c.webhookSecret);
-    },
+    // Le secret webhook est facultatif : sans lui, le statut est demandé à LeekPay avec la clé secrète.
+    isConfigured: () => Boolean(getConfig().secretKey),
+    hasWebhook: () => Boolean(getConfig().webhookSecret),
     environment: () => (getConfig().secretKey.startsWith('sk_test_') ? 'sandbox' : 'production'),
     async createCheckout(body) {
       const data = await request('POST', '/checkout', body);
