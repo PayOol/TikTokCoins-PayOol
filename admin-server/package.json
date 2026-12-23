@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/db.js && node --check src/auth.js && node --check src/afribapay.js && node --check src/views.js && node --check src/http.js && node --check src/payouts.js && node --check src/catalog.js && node --check src/leekpay.js && node --check src/payments.js",
+    "check": "node --check src/server.js && node --check src/db.js && node --check src/auth.js && node --check src/afribapay.js && node --check src/views.js && node --check src/http.js && node --check src/payouts.js && node --check src/catalog.js && node --check src/leekpay.js && node --check src/payments.js && node --check src/mail.js && node --check src/outbox.js",
     "test": "node --test tests/*.test.mjs"
   }
 }

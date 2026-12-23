@@ -24,8 +24,9 @@ Les clés sont chiffrées en base et ne sont jamais réaffichées. Ne jamais les
 
 ## Avant de livrer
 
-L'email de commande est envoyé par le navigateur du client : il ne prouve pas le paiement.
-Chercher le numéro dans Admin → **Commandes** et livrer seulement si la commande est « Payée »
+Chaque commande payée déclenche un email du serveur, avec les informations de livraison, même si le
+client a fermé la page. L'adresse se règle dans Admin → **Paramètres**. En cas de doute sur un email,
+chercher le numéro dans Admin → **Commandes** et livrer seulement si la commande est « Payée »
 et que l'article correspond.
 
 ## Changer un prix
@@ -36,9 +37,15 @@ les prix diffèrent.
 
 ## Identifiants des clients
 
-Les identifiants TikTok et Konami restent sur l'appareil du client jusqu'à la confirmation du
-paiement (24 h maximum), partent dans l'email de commande, puis sont effacés de l'appareil.
-Ils ne sont ni dans l'adresse des pages, ni envoyés aux passerelles, ni enregistrés sur le serveur.
+Les identifiants TikTok et Konami partent avec la commande, sont chiffrés en base et effacés après
+7 jours. Ils figurent dans l'email de commande. Ils ne sont ni gardés sur l'appareil du client, ni
+dans l'adresse des pages, ni envoyés aux passerelles, ni dans les journaux.
+
+## Email de commande
+
+`admin-server/deploy/send-order-mails.sh` tourne chaque minute sur le VPS et remet les emails au
+Postfix du serveur. À installer une fois : `sh send-order-mails.sh --install`.
+Journal : `journalctl -t tiktokcoins-mail`. Un email peut être renvoyé depuis **Commandes**.
 
 ## SebPay, SoleasPay, BkaPay
 

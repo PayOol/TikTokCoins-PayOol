@@ -1,10 +1,10 @@
 // Tests de bout en bout : vrai serveur, fausses passerelles AfribaPay et LeekPay. node --test tests/*.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,7 @@ const ORIGIN = 'https://payool.github.io';
 const PASSWORD = 'Essai-fictif-7391';
 const WHSEC = `whsec_${'t'.repeat(24)}`;
 const API_KEY = 'cle-api-fictive';
+const CLIENT_PASSWORD = 'mot de passe é#1 ';
 const PORT = 20000 + Math.floor(Math.random() * 20000);
 const base = `http://localhost:${PORT}`;
 const dir = mkdtempSync(join(tmpdir(), 'tkc-'));
@@ -274,12 +275,69 @@ test('AfribaPay bloqué : erreur claire, une seule demande de jeton par minute',
   assert.equal(calls, 1);
 });
 
+const outbox = (...args) => {
+  const { status, stdout } = spawnSync(process.execPath, ['--no-warnings', 'src/outbox.js', ...args], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, ADMIN_DB_PATH: join(dir, 'admin.db') }, encoding: 'utf8'
+  });
+  return { status, out: stdout };
+};
+const readMail = (raw) => {
+  const [head, body] = raw.split('\n\n');
+  const subject = Buffer.from(/^Subject: =\?UTF-8\?B\?(.+)\?=$/m.exec(head)[1], 'base64').toString();
+  return { head, subject, text: Buffer.from(body, 'base64').toString() };
+};
+
+test('email : un seul par commande payée, avec les informations de livraison', async () => {
+  await gateways(true, true, { leekpay_secret_key: `sk_live_${'k'.repeat(24)}` });
+  const buy = async (product, prefix, delivery) => {
+    const input = { gateway: 'leekpay', orderId: orderId(prefix), product, email: 'client@example.com', delivery };
+    assert.equal((await api('/orders', input)).status, 201);
+    return input.orderId;
+  };
+  const paid = await buy({ service: 'coins', packageId: 1 }, 'TKT', { username: '@client', password: CLIENT_PASSWORD, whatsapp: '+237600000000\nBcc: pirate@example.com', admin: 'x' });
+  const unpaid = await buy({ service: 'coins', packageId: 1 }, 'TKT', { username: '@autre' });
+  const bare = await buy({ service: 'cards', packageId: 1 }, 'CARD');
+  for (const id of [paid, bare]) {
+    mock.leek[id] = { status: 'paid' };
+    // La réponse publique ne contient jamais les informations de livraison.
+    const { body } = await api(`/orders/${id}`);
+    assert.equal(body.order.status, 'success');
+    assert.ok(!JSON.stringify(body).includes('client'));
+  }
+
+  assert.equal(outbox('list').out, '', 'aucune adresse réglée');
+  assert.match(await page('/orders'), /Aucun email de commande ne part/);
+  assert.match((await gateways(true, true, { order_email: 'a@example.com, b@example.com' })).flash.text, /invalide/);
+  assert.equal((await form('/settings/gateways', { order_email: 'pirate@example.com', password: 'mauvais' })).flash.type, 'error');
+  assert.equal((await gateways(true, true, { order_email: 'marchand@example.com' })).flash.type, 'success');
+
+  const waiting = outbox('list').out.trim().split('\n');
+  assert.ok(waiting.includes(paid) && waiting.includes(bare) && !waiting.includes(unpaid));
+  assert.equal(outbox('show', unpaid).out, '');
+
+  const mail = readMail(outbox('show', paid).out);
+  assert.match(mail.head, /^To: marchand@example\.com$/m);
+  assert.match(mail.head, /^Reply-To: client@example\.com$/m);
+  assert.doesNotMatch(mail.head, /Bcc/);
+  assert.equal(mail.subject, `Commande payée ${paid} - 100 pièces TikTok`);
+  for (const part of ['@client', CLIENT_PASSWORD, '+237600000000', 'client@example.com', 'LeekPay', '100 pièces TikTok']) assert.ok(mail.text.includes(part), part);
+  assert.match(readMail(outbox('show', bare).out).text, /Informations non reçues/);
+
+  assert.equal(outbox('sent', paid).status, 0);
+  assert.ok(!outbox('list').out.includes(paid));
+  assert.match(await page(`/orders?q=${paid}`), /Email envoyé/);
+  assert.equal((await form('/orders/resend', { order_id: paid })).flash.type, 'success');
+  assert.ok(outbox('list').out.includes(paid));
+  assert.equal((await form('/orders/resend', { order_id: unpaid })).flash.type, 'error');
+});
+
 test('rien de sensible dans la base ni dans les journaux', () => {
   const db = new DatabaseSync(join(dir, 'admin.db'), { readOnly: true });
   const columns = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
   db.close();
   for (const name of ['password', 'phone', 'username']) assert.ok(!columns.includes(name));
-  for (const secret of [WHSEC, API_KEY, PASSWORD]) assert.ok(!logs.includes(secret));
+  for (const secret of [WHSEC, API_KEY, PASSWORD, CLIENT_PASSWORD]) assert.ok(!logs.includes(secret));
+  for (const file of readdirSync(dir)) assert.ok(!readFileSync(join(dir, file)).includes(CLIENT_PASSWORD), file);
 });
 
 test('l’ancien Worker n’appelle plus aucune passerelle', async () => {

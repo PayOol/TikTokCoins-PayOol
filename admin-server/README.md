@@ -22,7 +22,8 @@ n’autorise les payouts que par API, depuis une IP autorisée).
   En cas de réponse incertaine, le payout passe « À vérifier » : ne pas renvoyer
   avant d’avoir vérifié.
 - **Commandes** : paiements du site, au prix de `src/catalog.js`, vérifiés auprès de la
-  passerelle. À consulter avant chaque livraison.
+  passerelle. À consulter avant chaque livraison. Un email part pour chaque commande payée
+  (`deploy/send-order-mails.sh`, à installer une fois avec `--install`).
 - **Moyens de paiement** (Paramètres) : activer ou couper AfribaPay et LeekPay, clés LeekPay.
   Mot de passe (et 2FA) redemandé.
 - **Paramètres** : identifiants AfribaPay saisis dans l’interface, chiffrés en base

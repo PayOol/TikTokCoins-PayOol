@@ -1,8 +1,9 @@
 // Encaissements du site : création de commande au prix officiel, puis vérification auprès de la passerelle.
-// Les identifiants TikTok / Konami des clients ne passent jamais par ici.
+// Les informations de livraison sont chiffrées en base et ne sont jamais envoyées aux passerelles.
 import { AfribaPayError } from './afribapay.js';
 import { resolveProduct } from './catalog.js';
 import { HttpError } from './http.js';
+import { cleanDelivery, EMAIL } from './mail.js';
 
 export const GATEWAYS = ['afribapay', 'leekpay'];
 export const isPaymentOrderId = (v) => typeof v === 'string' && /^(TKT|CARD|EFB)-[A-Z0-9]{12}$/.test(v);
@@ -34,8 +35,8 @@ function mapStatus(raw) {
 
 export function createPaymentService({ db, settings, afribapay, leekpay, rates, audit, publicUrl }) {
   const byId = db.prepare('SELECT * FROM orders WHERE order_id = ?');
-  const insert = db.prepare(`INSERT INTO orders (order_id, gateway, environment, service, package_id, label, coins, price, amount, currency, email, country, operator, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`);
+  const insert = db.prepare(`INSERT INTO orders (order_id, gateway, environment, service, package_id, label, coins, price, amount, currency, email, country, operator, delivery, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`);
   const setGatewayId = db.prepare("UPDATE orders SET gateway_id = ?, updated_at = datetime('now') WHERE order_id = ?");
   // Une commande payée le reste.
   const setStatus = db.prepare(`UPDATE orders SET status = ?, error = ?, updated_at = datetime('now'),
@@ -133,15 +134,16 @@ export function createPaymentService({ db, settings, afribapay, leekpay, rates, 
       if (!product) throw new HttpError(400, 'Article inconnu. Rechargez la page.');
       if (!isPaymentOrderId(input.orderId) || !input.orderId.startsWith(`${PREFIX[product.service]}-`)) throw new HttpError(400, 'Numéro de commande invalide.');
       const email = String(input.email || '').trim();
-      if (email.length > 200 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) throw new HttpError(400, 'Adresse email invalide.');
+      if (email.length > 200 || !EMAIL.test(email)) throw new HttpError(400, 'Adresse email invalide.');
 
       const payer = gateway === 'afribapay' ? await checkPayer(input.payer || {}) : null;
       const currency = payer ? input.payer.currency : 'XOF';
       const amount = await convert(product.price, currency);
+      const delivery = cleanDelivery(input.delivery);
       if (byId.get(input.orderId)) throw new HttpError(409, 'Cette commande existe déjà.');
       // Enregistrée avant l'appel : aucun paiement ne peut exister sans trace.
       insert.run(input.orderId, gateway, client[gateway].environment(), product.service, product.packageId, product.label, product.coins,
-        product.price, amount, currency, email, payer?.country || null, payer?.operator || null);
+        product.price, amount, currency, email, payer?.country || null, payer?.operator || null, delivery && settings.seal(JSON.stringify(delivery)));
       const order = byId.get(input.orderId);
       const paymentUrl = payer ? await startAfribaPay(order, payer) : await startLeekPay(order, siteUrl);
       return { order: byId.get(order.order_id), paymentUrl };
@@ -176,6 +178,7 @@ export function createPaymentService({ db, settings, afribapay, leekpay, rates, 
 
     // Rattrape les notifications perdues ou absentes (LeekPay sans webhook) ; l'intervalle s'allonge avec l'âge de la commande.
     async refreshOpen() {
+      db.exec("UPDATE orders SET delivery = NULL WHERE delivery IS NOT NULL AND created_at < datetime('now', '-7 days')");
       const open = db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND created_at > datetime('now', '-1 day')
         AND (checked_ms IS NULL OR (? - checked_ms) / 1000 > MAX(150, (strftime('%s', 'now') - strftime('%s', created_at)) / 4))
         ORDER BY created_at DESC LIMIT 10`).all(Date.now());

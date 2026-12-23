@@ -501,10 +501,11 @@ export const ORDER_STATUS = {
 };
 const GATEWAY_NAMES = { afribapay: 'AfribaPay', leekpay: 'LeekPay' };
 
-export function ordersPage(ctx, { orders, status, q, page, hasNext }) {
+export function ordersPage(ctx, { orders, status, q, page, hasNext, orderEmail }) {
   const link = (p) => `/orders?${new URLSearchParams({ status, q, page: String(p) })}`;
   return layout(ctx, 'Commandes', html`
     <div class="alert warning">${icon('alert')}<span>Avant de livrer, cherchez ici le numéro de commande reçu par email. Livrez seulement si elle est « Payée » et que l’article correspond.</span></div>
+    ${orderEmail ? '' : html`<div class="alert error">${icon('x')}<span>Aucun email de commande ne part : <a href="/settings">indiquez l’adresse qui doit les recevoir</a>.</span></div>`}
     <section class="panel">
       <form method="get" action="/orders" class="form">
         <label class="field"><span>Numéro de commande ou email</span><input name="q" value="${q}" autocapitalize="off"></label>
@@ -519,7 +520,8 @@ export function ordersPage(ctx, { orders, status, q, page, hasNext }) {
           <p>${o.label} · <strong>${money(o.amount, o.currency)}</strong>${['XAF', 'XOF'].includes(o.currency) ? '' : ` (${money(o.price, 'FCFA')})`}</p>
           <p><span class="badge ${ORDER_STATUS[o.status]?.[1] || 'warning'}"><span class="dot"></span>${ORDER_STATUS[o.status]?.[0] || o.status}</span>${o.environment === 'sandbox' ? html` <span class="badge warning"><span class="dot"></span>Test, ne pas livrer</span>` : ''}</p>
           ${o.error ? html`<p class="muted">${o.error}</p>` : ''}
-          <small class="muted">${GATEWAY_NAMES[o.gateway] || o.gateway} · ${o.email}</small>
+          <small class="muted">${GATEWAY_NAMES[o.gateway] || o.gateway} · ${o.email}${o.status === 'success' ? (o.mailed_at ? ` · Email envoyé, ${dateShort(o.mailed_at)}` : ' · Email en attente') : ''}</small>
+          ${o.status === 'success' && o.mailed_at ? html`<form method="post" action="/orders/resend">${csrfField(ctx)}<input type="hidden" name="order_id" value="${o.order_id}"><button type="submit" class="btn">Renvoyer l’email</button></form>` : ''}
         </div></li>`)}</ul>` : emptyState('wallet', 'Aucune commande', 'Les commandes passées sur le site apparaîtront ici.')}
     </section>
     ${page > 1 ? html`<a class="btn" href="${link(page - 1)}">Plus récentes</a> ` : ''}${hasNext ? html`<a class="btn" href="${link(page + 1)}">Plus anciennes</a>` : ''}`, { subtitle: 'Paiements du site, vérifiés auprès de la passerelle.' });
@@ -545,6 +547,8 @@ export function settingsPage(ctx, { s, publicUrl, testResult }) {
         ${s.leekpayTest ? html`<div class="alert warning">${icon('alert')}<span>Clé LeekPay de test : ces paiements ne sont pas réels. Ne livrez pas ces commandes.</span></div>` : ''}
         <p class="muted">Sans secret webhook, le serveur demande lui-même le statut à LeekPay : quand le client revient sur le site, puis automatiquement pendant 24 h. Avec un webhook, la confirmation est plus rapide. Adresse à déclarer chez LeekPay :</p>
         <p class="code">${publicUrl}/webhooks/leekpay</p>
+        <label class="field"><span>Email qui reçoit les commandes payées</span><input type="email" name="order_email" value="${s.orderEmail}" maxlength="200" autocomplete="off" placeholder="vous@exemple.com"></label>
+        <p class="muted">Le serveur envoie un email par commande payée, avec les informations de livraison du client.</p>
         ${confirmFields(ctx)}
         <button type="submit" class="btn primary">Enregistrer</button>
       </form>

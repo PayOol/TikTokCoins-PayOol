@@ -2,13 +2,9 @@ const translation = {
   paymentCheck: {
     checking: { title: 'Vérification de votre paiement', text: 'Validez la demande sur votre téléphone si vous ne l’avez pas encore fait. Gardez cette page ouverte.' },
     slow: { title: 'Paiement en attente', text: 'Nous n’avons pas encore reçu la confirmation. Si vous avez payé, ne payez pas une deuxième fois : vérifiez à nouveau dans quelques minutes.' },
-    sending: { title: 'Paiement confirmé', text: 'Envoi de votre commande en cours…' },
-    sendError: { title: 'Paiement confirmé', text: 'Votre commande n’a pas pu nous être envoyée. Réessayez, sans payer à nouveau.' },
-    noDetails: { title: 'Paiement confirmé', text: 'Les informations de livraison ne sont pas sur cet appareil. Si vous avez payé depuis l’application, retournez-y. Sinon, contactez-nous avec votre numéro de commande.' },
     failed: { title: 'Paiement non abouti', text: 'Le paiement a été refusé ou annulé. Si vous avez été débité, contactez-nous avec votre numéro de commande.' },
     unknown: { title: 'Commande introuvable', text: 'Aucune commande ne correspond à ce numéro.' },
     checkAgain: 'Vérifier à nouveau',
-    sendAgain: 'Renvoyer ma commande',
     support: 'Contacter le support',
     home: 'Retour à l’accueil',
     noGateway: 'Le paiement est momentanément indisponible. Réessayez plus tard.'

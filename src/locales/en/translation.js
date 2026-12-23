@@ -2,13 +2,9 @@ const translation = {
   paymentCheck: {
     checking: { title: 'Checking your payment', text: 'Approve the request on your phone if you have not done so yet. Keep this page open.' },
     slow: { title: 'Payment pending', text: 'We have not received the confirmation yet. If you have paid, do not pay again: check again in a few minutes.' },
-    sending: { title: 'Payment confirmed', text: 'Sending your order…' },
-    sendError: { title: 'Payment confirmed', text: 'Your order could not be sent to us. Try again, without paying again.' },
-    noDetails: { title: 'Payment confirmed', text: 'The delivery details are not on this device. If you paid from the app, go back to it. Otherwise, contact us with your order number.' },
     failed: { title: 'Payment not completed', text: 'The payment was declined or cancelled. If you were charged, contact us with your order number.' },
     unknown: { title: 'Order not found', text: 'No order matches this number.' },
     checkAgain: 'Check again',
-    sendAgain: 'Resend my order',
     support: 'Contact support',
     home: 'Back to home',
     noGateway: 'Payment is temporarily unavailable. Please try again later.'

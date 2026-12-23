@@ -63,7 +63,7 @@ const MIGRATIONS = [
      details TEXT,
      ip TEXT
    );`,
-  // Commandes du site (aucun identifiant TikTok ou Konami n'est enregistré).
+  // Commandes du site.
   `CREATE TABLE orders (
      order_id TEXT PRIMARY KEY,
      gateway TEXT NOT NULL,
@@ -86,7 +86,10 @@ const MIGRATIONS = [
      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
      paid_at TEXT
    );
-   CREATE INDEX orders_created ON orders(created_at);`
+   CREATE INDEX orders_created ON orders(created_at);`,
+  // Informations de livraison chiffrées, effacées après 7 jours, et date d'envoi de l'email.
+  `ALTER TABLE orders ADD COLUMN delivery TEXT;
+   ALTER TABLE orders ADD COLUMN mailed_at TEXT;`
 ];
 
 export function openDb(path) {
@@ -139,6 +142,8 @@ export function createSettings(db, key) {
   };
 
   return {
+    seal: encrypt,
+    open: decrypt,
     get(name, fallback = '') {
       const row = get.get(name);
       return row ? row.value : fallback;

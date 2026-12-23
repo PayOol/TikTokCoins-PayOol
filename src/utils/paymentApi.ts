@@ -30,6 +30,7 @@ export interface CreateOrderInput {
   orderId: string;
   product: OrderProduct;
   email: string;
+  delivery?: DeliveryDetails;
   payer?: { country: string; operator: string; phone: string; currency: string; otpCode?: string };
 }
 
@@ -72,64 +73,22 @@ export function generateOrderId(prefix: 'TKT' | 'CARD' | 'EFB'): string {
   return `${prefix}-${Array.from(bytes, (b) => chars[b % 32]).join('')}`;
 }
 
-/* ── Informations de livraison ──
- * Gardées sur l'appareil du client jusqu'à la confirmation du paiement, puis effacées.
- * Elles ne sont jamais mises dans une adresse web ni envoyées à une passerelle. */
-
+/**
+ * Informations de livraison : envoyées au serveur avec la commande, chiffrées, puis transmises au
+ * marchand par email une fois le paiement confirmé. Jamais gardées sur l'appareil, ni mises dans
+ * une adresse web, ni envoyées à une passerelle.
+ */
 export interface DeliveryDetails {
-  email: string;
   username?: string;
   password?: string;
   whatsapp?: string;
   desiredUsername?: string;
   cardName?: string;
   platform?: string;
-  packageId?: string;
 }
 
-const DELIVERY_KEY = 'pendingDeliveries';
-const DELIVERY_TTL_MS = 24 * 60 * 60 * 1000;
-type StoredDeliveries = Record<string, { at: number; details: DeliveryDetails }>;
-
-function readDeliveries(): StoredDeliveries {
-  try {
-    const stored = JSON.parse(localStorage.getItem(DELIVERY_KEY) || '{}') as StoredDeliveries;
-    return Object.fromEntries(Object.entries(stored).filter(([, entry]) => Date.now() - entry.at < DELIVERY_TTL_MS));
-  } catch {
-    return {};
-  }
-}
-
-const writeDeliveries = (deliveries: StoredDeliveries) => {
-  if (Object.keys(deliveries).length) localStorage.setItem(DELIVERY_KEY, JSON.stringify(deliveries));
-  else localStorage.removeItem(DELIVERY_KEY);
-};
-
-export const saveDelivery = (orderId: string, details: DeliveryDetails) => (
-  writeDeliveries({ ...readDeliveries(), [orderId]: { at: Date.now(), details } })
-);
-
-export const readDelivery = (orderId: string): DeliveryDetails | null => readDeliveries()[orderId]?.details || null;
-
-export function clearDelivery(orderId: string) {
-  const deliveries = readDeliveries();
-  delete deliveries[orderId];
-  writeDeliveries(deliveries);
-}
-
-/** Au démarrage : retire les livraisons expirées et les mots de passe laissés par les anciennes versions. */
+/** Au démarrage : retire les identifiants laissés sur l'appareil par les anciennes versions. */
 export function purgeStoredCredentials() {
-  writeDeliveries(readDeliveries());
-  try {
-    const orders = JSON.parse(localStorage.getItem('pendingOrders') || '[]') as Array<Record<string, unknown>>;
-    if (orders.some((order) => 'tiktok_password' in order)) {
-      localStorage.setItem('pendingOrders', JSON.stringify(orders.map((order) => {
-        const safe = { ...order };
-        delete safe.tiktok_password;
-        return safe;
-      })));
-    }
-  } catch {
-    localStorage.removeItem('pendingOrders');
-  }
+  localStorage.removeItem('pendingDeliveries');
+  localStorage.removeItem('pendingOrders');
 }

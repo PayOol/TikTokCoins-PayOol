@@ -22,6 +22,7 @@ export class AfribaPayProvider implements PaymentProvider {
         gateway: 'afribapay',
         orderId: params.orderId,
         product: params.product,
+        delivery: params.delivery,
         email: params.customerEmail,
         payer: {
           country: params.sebPay.country,

@@ -29,7 +29,7 @@ import { EFootballPackage, EFootballPlatform } from './data/efootballPackages';
 import { Purchase, User, CoinPackage, TikTokCredentials, AccountPackage, MonetizableAccountForm, VirtualCardPackage, LocalizedText, EFootballCredentials } from './types';
 import { initiatePayment, PaymentProviderType } from './utils/payment';
 import type { SebPayPaymentDetails } from './utils/paymentProviders';
-import { generateOrderId, saveDelivery } from './utils/paymentApi';
+import { generateOrderId } from './utils/paymentApi';
 import { getUserData, addPurchase, checkAndUpdateOldPendingTransactions } from './utils/localStorage';
 
 // Importer les fichiers de style
@@ -380,7 +380,6 @@ function App() {
     setShowEmailForm(true);
   };
 
-  // Helper to generate order ID
   // Second step: collect email and process payment
   const handleEmailSubmit = (
     email: string,
@@ -423,14 +422,12 @@ function App() {
         description = description.substring(0, 47) + '...';
       }
 
-
-      saveDelivery(orderId, {
-        email,
-        username: tiktokData.username,
-        password: tiktokData.password,
-        whatsapp: tiktokData.whatsapp
-      });
       initiatePayment({
+        delivery: {
+          username: tiktokData.username,
+          password: tiktokData.password,
+          whatsapp: tiktokData.whatsapp
+        },
         product: { service: 'coins', packageId: selectedPackage.id, coins: selectedPackage.isCustom ? selectedPackage.amount : undefined },
         amount: selectedPackage.price,
         currency: 'XAF',
@@ -479,12 +476,11 @@ function App() {
       const packageName = i18n.t(`accountPackagesList.${selectedAccountPackage.translationKey}.name`);
       const description = `Compte TikTok ${packageName}`;
 
-      saveDelivery(orderId, {
-        email,
-        whatsapp: accountFormData.whatsapp,
-        desiredUsername: accountFormData.desiredUsername
-      });
       initiatePayment({
+        delivery: {
+          whatsapp: accountFormData.whatsapp,
+          desiredUsername: accountFormData.desiredUsername
+        },
         product: { service: 'accounts', packageId: selectedAccountPackage.id },
         amount: selectedAccountPackage.price,
         currency: 'XAF',
@@ -533,8 +529,8 @@ function App() {
       const cardName = getLocalizedText(selectedCardPackage.name, i18n.language);
       const description = `Carte virtuelle ${cardName}`.substring(0, 50);
 
-      saveDelivery(orderId, { email, cardName, packageId: String(selectedCardPackage.id) });
       initiatePayment({
+        delivery: { cardName },
         product: { service: 'cards', packageId: selectedCardPackage.id },
         amount: selectedCardPackage.price,
         currency: 'XAF',
@@ -583,14 +579,13 @@ function App() {
       const platformLabel = i18n.t(`efootball.platforms.${selectedEFootballPlatform}`);
       const description = `Achat de ${selectedEFootballPackage.coins} Coins eFootball`.substring(0, 50);
 
-      saveDelivery(orderId, {
-        email,
-        username: efootballCredentials.konamiIdOrEmail,
-        password: efootballCredentials.password,
-        whatsapp: efootballCredentials.whatsapp,
-        platform: selectedEFootballPlatform
-      });
       initiatePayment({
+        delivery: {
+          username: efootballCredentials.konamiIdOrEmail,
+          password: efootballCredentials.password,
+          whatsapp: efootballCredentials.whatsapp,
+          platform: selectedEFootballPlatform
+        },
         product: { service: 'efootball', packageId: selectedEFootballPackage.id },
         amount: selectedEFootballPackage.price,
         currency: 'XAF',

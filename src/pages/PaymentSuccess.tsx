@@ -25,25 +25,6 @@ const normalizeCardName = (value?: string | null) => {
   return trimmedValue;
 };
 
-const getCardNameFromPendingOrders = (orderId: string | null) => {
-  if (!orderId) {
-    return null;
-  }
-
-  try {
-    const pendingOrders = JSON.parse(localStorage.getItem('pendingOrders') || '[]') as Array<{
-      order_id?: string;
-      desired_username?: string;
-    }>;
-    const matchingOrder = pendingOrders.find(order => order.order_id === orderId);
-
-    return normalizeCardName(matchingOrder?.desired_username);
-  } catch (error) {
-    console.error('Erreur lors de la récupération du nom de la carte:', error);
-    return null;
-  }
-};
-
 export const PaymentSuccess = () => {
   const { t, i18n } = useTranslation();
   const [showConfetti, setShowConfetti] = useState(true);
@@ -100,7 +81,6 @@ export const PaymentSuccess = () => {
   ));
   const cardArticleLabel = normalizeCardName(purchaseDetails?.label)
     || normalizeCardName(searchParams.get('card'))
-    || getCardNameFromPendingOrders(orderId)
     || (fallbackCardPackage ? getLocalizedText(fallbackCardPackage.name, i18n.language) : 'Carte Virtuelle');
   const cardWhatsappMessage = encodeURIComponent(
     `Bonjour PayOol, ma commande ${cardArticleLabel}${orderId ? ` ${orderId}` : ''} est confirmee. Voici l'adresse e-mail associee a mon compte PrismCard : `

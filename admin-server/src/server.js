@@ -12,7 +12,8 @@ import {
 import { createAfribaPay, AfribaPayError } from './afribapay.js';
 import { createPayoutService, validatePayout, newOrderId, isOrderId } from './payouts.js';
 import { createLeekPay, SECRET_KEY, WEBHOOK_SECRET } from './leekpay.js';
-import { createPaymentService, createRates } from './payments.js';
+import { createPaymentService, createRates, isPaymentOrderId } from './payments.js';
+import { EMAIL } from './mail.js';
 import { HttpError, readBody, readForm, readJson, sendJson, parseCookies, send, sendHtml, redirect, clientIp } from './http.js';
 import * as V from './views.js';
 
@@ -154,6 +155,7 @@ function getSettingsView() {
     maxAmount: settings.get('max_payout_amount'),
     hasLeekpaySecret: settings.has('leekpay_secret_key'),
     hasLeekpayWebhook: settings.has('leekpay_webhook_secret'),
+    orderEmail: settings.get('order_email'),
     leekpayTest: leekpay.environment() === 'sandbox',
     gateways: { afribapay: payments.switchedOn('afribapay'), leekpay: payments.switchedOn('leekpay') },
     active: payments.enabled()
@@ -441,7 +443,10 @@ route('POST', '/settings/gateways', async (ctx, res, req) => {
   if (on.leekpay && !secretKey && !settings.has('leekpay_secret_key')) {
     return back(res, '/settings', 'error', 'Renseignez la clé secrète avant d’activer LeekPay.');
   }
+  const orderEmail = form.order_email === undefined ? settings.get('order_email') : String(form.order_email).trim();
+  if (orderEmail && (orderEmail.length > 200 || !EMAIL.test(orderEmail))) return back(res, '/settings', 'error', 'Email des commandes invalide.');
   const changes = [];
+  if (orderEmail !== settings.get('order_email')) { settings.set('order_email', orderEmail); changes.push('email des commandes'); }
   if (secretKey) { settings.setSecret('leekpay_secret_key', secretKey); changes.push('clé secrète LeekPay'); }
   if (webhookSecret) { settings.setSecret('leekpay_webhook_secret', webhookSecret); changes.push('secret webhook LeekPay'); }
   for (const name of Object.keys(on)) {
@@ -462,7 +467,17 @@ route('GET', '/orders', (ctx, res) => {
   const like = `%${search.replace(/[%_]/g, '')}%`;
   const rows = db.prepare(`SELECT * FROM orders WHERE (? = '' OR status = ?) AND (order_id LIKE ? OR email LIKE ?)
     ORDER BY created_at DESC, rowid DESC LIMIT 51 OFFSET ?`).all(status, status, like, like, (page - 1) * 50);
-  sendHtml(res, 200, V.ordersPage(ctx, { orders: rows.slice(0, 50), status, q: search, page, hasNext: rows.length > 50 }));
+  sendHtml(res, 200, V.ordersPage(ctx, { orders: rows.slice(0, 50), status, q: search, page, hasNext: rows.length > 50, orderEmail: settings.get('order_email') }));
+});
+
+route('POST', '/orders/resend', async (ctx, res, req) => {
+  const form = await readForm(req);
+  requireCsrf(ctx, form);
+  const id = isPaymentOrderId(form.order_id) ? form.order_id : '';
+  const { changes } = db.prepare("UPDATE orders SET mailed_at = NULL WHERE order_id = ? AND status = 'success'").run(id);
+  if (!changes) return back(res, '/orders', 'error', 'Commande payée introuvable.');
+  audit(ctx.admin, 'commande.email', `${id} : nouvel envoi demandé`, clientIp(req));
+  back(res, '/orders', 'success', `L’email de ${id} part dans la minute.`);
 });
 
 route('POST', '/settings/test', async (ctx, res, req) => {

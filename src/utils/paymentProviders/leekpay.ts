@@ -18,6 +18,7 @@ export class LeekPayProvider implements PaymentProvider {
         gateway: 'leekpay',
         orderId: params.orderId,
         product: params.product,
+        delivery: params.delivery,
         email: params.customerEmail
       });
       if (!paymentUrl) throw new Error('LeekPay n’a pas renvoyé de page de paiement.');

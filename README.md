@@ -16,7 +16,7 @@ Le traitement actuel des commandes est fait cote frontend:
 - collecte des informations client via les formulaires React;
 - paiement via AfribaPay, SebPay, LeekPay, SoleasPay ou BkaPay selon la configuration;
 - retour sur les pages de confirmation/succes/echec;
-- envoi de la commande via EmailJS depuis `src/pages/PaymentConfirmation.tsx`;
+- envoi de la commande par email depuis le serveur (`admin-server/`);
 - historique local stocke dans le navigateur avec `localStorage`.
 
 ## Fonctionnalites
@@ -40,7 +40,6 @@ Le traitement actuel des commandes est fait cote frontend:
 - TailwindCSS
 - React Router
 - i18next
-- EmailJS
 - Capacitor
 - vite-plugin-pwa
 
@@ -80,13 +79,8 @@ src/utils/paymentProviders/
 
 ## Commandes et notifications
 
-La page de confirmation utilise EmailJS:
-
-```text
-src/pages/PaymentConfirmation.tsx
-```
-
-L'email part seulement apres confirmation du paiement par le serveur. Avant de
+Le serveur envoie un email au marchand pour chaque paiement confirme
+(voir `PAYMENT_PROVIDERS.md`). Avant de
 livrer, verifier la commande dans l'admin, page Commandes.
 
 ## Stockage local
