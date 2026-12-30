@@ -46,7 +46,12 @@ export function createPaymentService({ db, settings, afribapay, leekpay, sebpay,
 
   const client = { afribapay, leekpay, sebpay };
   const switchedOn = (name) => settings.get(`gateway_${name}`, name === 'afribapay' ? '1' : '0') === '1';
-  const enabled = () => GATEWAYS.filter((name) => switchedOn(name) && client[name].isConfigured());
+  // Ordre d'affichage choisi dans l'admin ; une passerelle absente du réglage passe à la fin.
+  const gatewayOrder = (value = settings.get('gateway_order')) => {
+    const chosen = String(value).split(',').filter((name) => GATEWAYS.includes(name));
+    return [...new Set([...chosen, ...GATEWAYS])];
+  };
+  const enabled = () => gatewayOrder().filter((name) => switchedOn(name) && client[name].isConfigured());
 
   async function convert(price, currency) {
     if (currency === 'XAF' || currency === 'XOF') return price;
@@ -127,6 +132,7 @@ export function createPaymentService({ db, settings, afribapay, leekpay, sebpay,
   const service = {
     enabled,
     switchedOn,
+    gatewayOrder,
     get: (orderId) => (isPaymentOrderId(orderId) ? byId.get(orderId) || null : null),
 
     async create(input, siteUrl) {

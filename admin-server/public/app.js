@@ -122,6 +122,30 @@
     renderOperators(true);
   }
 
+  // ── Ordre des moyens de paiement ──
+  const gateways = $('[data-gateways]');
+  if (gateways) {
+    const orderInput = $('input[name="gateway_order"]');
+    const refresh = () => {
+      const rows = $$('[data-gateway]', gateways);
+      rows.forEach((row, i) => {
+        $('[data-move="up"]', row).disabled = i === 0;
+        $('[data-move="down"]', row).disabled = i === rows.length - 1;
+      });
+      orderInput.value = rows.map((row) => row.dataset.gateway).join(',');
+    };
+    gateways.addEventListener('click', (e) => {
+      const button = e.target.closest('[data-move]');
+      if (!button) return;
+      const row = button.closest('[data-gateway]');
+      if (button.dataset.move === 'up') row.previousElementSibling?.before(row);
+      else row.nextElementSibling?.after(row);
+      refresh();
+      (button.disabled ? $('[data-move]:not(:disabled)', row) : button).focus();
+    });
+    refresh();
+  }
+
   // ── Empêche le double envoi des formulaires sensibles ──
   $$('form[data-once]').forEach((f) => {
     f.addEventListener('submit', () => {

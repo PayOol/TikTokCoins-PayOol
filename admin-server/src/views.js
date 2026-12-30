@@ -23,6 +23,8 @@ const ICONS = {
   journal: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
+  up: '<path d="m18 15-6-6-6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
   wallet: '<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/>',
@@ -106,8 +108,8 @@ function head(title) {
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="format-detection" content="telephone=no">
 <title>${title} · TikTok Coins Admin</title>
-<link rel="stylesheet" href="/static/app.css?v=3">
-<script src="/static/app.js?v=2" defer></script>`;
+<link rel="stylesheet" href="/static/app.css?v=4">
+<script src="/static/app.js?v=3" defer></script>`;
 }
 
 const flashBlock = (flash) => (flash ? html`<div class="alert ${flash.type}" role="status">${icon(flash.type === 'success' ? 'check' : flash.type === 'error' ? 'x' : 'alert')}<span>${flash.text}</span></div>` : '');
@@ -532,17 +534,18 @@ const confirmFields = (ctx) => html`<label class="field"><span>Votre mot de pass
 
 export function settingsPage(ctx, { s, publicUrl, testResult }) {
   const state = (has) => (has ? html`<span class="badge success"><span class="dot"></span>Enregistrée</span>` : html`<span class="badge warning"><span class="dot"></span>À renseigner</span>`);
-  const toggle = (name, label, ready) => html`<label class="check"><input type="checkbox" name="gateway_${name}" value="1" ${s.gateways[name] ? raw('checked') : ''}><strong>${label}</strong>
-    ${s.active.includes(name) ? html`<span class="badge success"><span class="dot"></span>Actif sur le site</span>` : html`<span class="badge neutral"><span class="dot"></span>${ready ? 'Désactivé' : 'Clés à renseigner'}</span>`}</label>`;
+  const ready = { afribapay: s.hasApiKey && s.hasMerchantKey && s.apiUser, leekpay: s.hasLeekpaySecret, sebpay: s.hasSebpayKeys };
+  const move = (dir, action, label) => html`<button type="button" class="icon-btn" data-move="${dir}" aria-label="${action} ${label}" title="${action}">${icon(dir)}</button>`;
+  const toggle = (name, label) => html`<li data-gateway="${name}"><span class="move">${move('up', 'Monter', label)}${move('down', 'Descendre', label)}</span><label class="check"><input type="checkbox" name="gateway_${name}" value="1" ${s.gateways[name] ? raw('checked') : ''}><strong>${label}</strong>
+    ${s.active.includes(name) ? html`<span class="badge success"><span class="dot"></span>Actif sur le site</span>` : html`<span class="badge neutral"><span class="dot"></span>${ready[name] ? 'Désactivé' : 'Clés à renseigner'}</span>`}</label></li>`;
   return layout(ctx, 'Paramètres', html`
     <section class="panel">
       <h2>${icon('wallet')}Moyens de paiement du site</h2>
-      <p class="muted">Cochez ceux que vos clients peuvent utiliser. Le changement est immédiat.</p>
+      <p class="muted">Cochez ceux que vos clients peuvent utiliser. Les flèches changent l’ordre d’affichage : le premier moyen actif est choisi d’avance sur le site. Cliquez ensuite sur « Enregistrer ».</p>
       <form method="post" action="/settings/gateways" class="form" autocomplete="off">
         ${csrfField(ctx)}
-        ${toggle('afribapay', 'AfribaPay', s.hasApiKey && s.hasMerchantKey && s.apiUser)}
-        ${toggle('leekpay', 'LeekPay', s.hasLeekpaySecret)}
-        ${toggle('sebpay', 'SebPay', s.hasSebpayKeys)}
+        <ul class="gateways" data-gateways>${s.gatewayOrder.map((name) => toggle(name, GATEWAY_NAMES[name]))}</ul>
+        <input type="hidden" name="gateway_order" value="${s.gatewayOrder.join(',')}">
         <label class="field"><span>Clé secrète LeekPay ${state(s.hasLeekpaySecret)}</span><input type="password" name="leekpay_secret_key" placeholder="${s.hasLeekpaySecret ? 'Laisser vide pour conserver' : 'sk_live_…'}" autocomplete="new-password"></label>
         <label class="field"><span>Secret webhook LeekPay <em>facultatif</em> ${s.hasLeekpayWebhook ? state(true) : ''}</span><input type="password" name="leekpay_webhook_secret" placeholder="${s.hasLeekpayWebhook ? 'Laisser vide pour conserver' : 'whsec_…'}" autocomplete="new-password"></label>
         ${s.leekpayTest ? html`<div class="alert warning">${icon('alert')}<span>Clé LeekPay de test : ces paiements ne sont pas réels. Ne livrez pas ces commandes.</span></div>` : ''}

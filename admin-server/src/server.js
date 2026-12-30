@@ -170,6 +170,7 @@ function getSettingsView() {
     hasSebpayWebhook: settings.has('sebpay_webhook_secret'),
     sebpayTest: sebpay.environment() === 'sandbox',
     gateways: Object.fromEntries(GATEWAYS.map((name) => [name, payments.switchedOn(name)])),
+    gatewayOrder: payments.gatewayOrder(),
     active: payments.enabled()
   };
 }
@@ -477,6 +478,8 @@ route('POST', '/settings/gateways', async (ctx, res, req) => {
     settings.set(`gateway_${name}`, on[name] ? '1' : '0');
     changes.push(`${name} ${on[name] ? 'activé' : 'désactivé'}`);
   }
+  const gatewayOrder = payments.gatewayOrder(form.gateway_order).join(',');
+  if (gatewayOrder !== payments.gatewayOrder().join(',')) { settings.set('gateway_order', gatewayOrder); changes.push(`ordre ${gatewayOrder}`); }
   if (changes.length) audit(ctx.admin, 'parametres', `Modifié : ${changes.join(', ')}`, ip);
   if (!payments.enabled().length) return back(res, '/settings', 'warning', 'Enregistré, mais aucun moyen de paiement n’est actif : le site ne peut rien vendre.');
   back(res, '/settings', 'success', changes.length ? 'Moyens de paiement enregistrés.' : 'Aucun changement.');

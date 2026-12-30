@@ -426,6 +426,23 @@ test('SebPay : clés, activation, paiement, nouvel essai, expiration et litige',
   for (const value of [pk, sk, hook]) assert.ok(!html.includes(value) && !logs.includes(value));
 });
 
+test('ordre d’affichage des moyens de paiement', async () => {
+  const list = async () => (await api('/gateways')).body.gateways;
+  const all = (more) => gateways(true, true, { gateway_sebpay: '1', ...more });
+  assert.equal((await all({ gateway_order: 'sebpay,afribapay,leekpay' })).flash.type, 'success');
+  assert.deepEqual(await list(), ['sebpay', 'afribapay', 'leekpay']);
+  const html = await page('/settings');
+  assert.deepEqual([...html.matchAll(/data-gateway="(\w+)"/g)].map((m) => m[1]), ['sebpay', 'afribapay', 'leekpay']);
+  // Formulaire sans ordre : l'ordre enregistré reste.
+  await all();
+  assert.deepEqual(await list(), ['sebpay', 'afribapay', 'leekpay']);
+  // Valeurs inconnues ou en double ignorées, passerelles oubliées ajoutées à la fin.
+  await all({ gateway_order: 'leekpay,pirate,leekpay' });
+  assert.deepEqual(await list(), ['leekpay', 'afribapay', 'sebpay']);
+  await gateways(false, true, { gateway_sebpay: '1', gateway_order: 'sebpay,afribapay,leekpay' });
+  assert.deepEqual(await list(), ['sebpay', 'leekpay']);
+});
+
 test('rien de sensible dans la base ni dans les journaux', () => {
   const db = new DatabaseSync(join(dir, 'admin.db'), { readOnly: true });
   const columns = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);

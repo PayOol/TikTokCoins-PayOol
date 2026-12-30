@@ -25,13 +25,13 @@ export const paymentProvidersConfig: Record<PaymentProviderType, ProviderConfig>
     type: PaymentProviderType.AFRIBAPAY,
     apiKey: '', // Les clés sont chiffrées sur le serveur de paiement
     enabled: true,
-    recommended: true,
     proxyUrl: `${PAYMENT_API}/afribapay`
   },
   [PaymentProviderType.SEBPAY]: {
     type: PaymentProviderType.SEBPAY,
     apiKey: '', // Les clés sont chiffrées sur le serveur de paiement
-    enabled: true
+    enabled: true,
+    recommended: true
   },
   [PaymentProviderType.SOLEASPAY]: {
     type: PaymentProviderType.SOLEASPAY,

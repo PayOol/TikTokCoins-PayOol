@@ -477,3 +477,15 @@ input.otp { font-size: 1.5rem; letter-spacing: .3em; text-align: center; font-va
 .check input { width: 20px; height: 20px; flex: none; margin: 0; }
 .check .badge { margin-left: auto; }
 .segmented label { position: relative; }
+
+/* ── Ordre des moyens de paiement ── */
+.gateways { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.gateways li { display: flex; align-items: center; gap: 8px; }
+.gateways .check { flex: 1; min-width: 0; }
+.gateways .move { display: flex; }
+.gateways .icon-btn { width: 40px; height: 40px; }
+.gateways .icon-btn:disabled { opacity: .25; cursor: default; }
+@media (max-width: 600px) {
+  .gateways .move { flex-direction: column; }
+  .gateways .check { flex-wrap: wrap; }
+}
