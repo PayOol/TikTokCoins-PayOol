@@ -4,9 +4,9 @@ Les paiements sont créés et vérifiés par `admin-server/` (https://srv563641.
 Le navigateur ne connaît aucune clé et ne décide jamais du prix ni du statut.
 
 ```text
-Site → POST /api/orders (article, email, passerelle) → prix officiel → AfribaPay ou LeekPay
+Site → POST /api/orders (article, email, passerelle) → prix officiel → AfribaPay, LeekPay ou SebPay
 Site → GET /api/orders/:numéro → le serveur interroge la passerelle → payée / en attente / échouée
-AfribaPay, LeekPay → /webhooks/… (signature obligatoire) → le serveur interroge la passerelle
+Passerelles → /webhooks/… (signature obligatoire) → le serveur interroge la passerelle
 ```
 
 ## Activer ou couper une passerelle
@@ -19,6 +19,12 @@ LeekPay :
 - clé secrète `sk_live_…` : obligatoire ;
 - secret webhook `whsec_…` : facultatif, avec le webhook `https://srv563641.hstgr.cloud/webhooks/leekpay`.
   Sans lui, le serveur interroge LeekPay au retour du client, puis automatiquement pendant 24 h.
+
+SebPay (checkout hébergé, le client paie sur la page SebPay) :
+
+- clé publique `pk_live_…` et clé secrète `sk_live_…` : obligatoires, page « API » de SebPay ;
+- secret webhook `whsec_…` : facultatif, l'adresse du webhook est envoyée avec chaque paiement.
+- Une session non payée expire après 30 minutes : la commande passe alors en échec.
 
 Les clés sont chiffrées en base et ne sont jamais réaffichées. Ne jamais les écrire dans ce dépôt : il est public.
 
@@ -47,7 +53,7 @@ dans l'adresse des pages, ni envoyés aux passerelles, ni dans les journaux.
 Postfix du serveur. À installer une fois : `sh send-order-mails.sh --install`.
 Journal : `journalctl -t tiktokcoins-mail`. Un email peut être renvoyé depuis **Commandes**.
 
-## SebPay, SoleasPay, BkaPay
+## SoleasPay, BkaPay
 
 Désactivés, et non gérés par le serveur. Ne pas les réactiver dans `config.ts` sans ajouter
 d'abord leur contrôle de prix et leur vérification dans `admin-server/src/payments.js`.

@@ -1,8 +1,7 @@
 import { PaymentProvider, PaymentProviderType } from './types';
-import { LeekPayProvider } from './leekpay';
+import { HostedCheckoutProvider } from './hostedCheckout';
 import { SoleasPayProvider } from './soleaspay';
 import { BkaPayProvider } from './bkapay';
-import { SebPayProvider } from './sebpay';
 import { AfribaPayProvider } from './afribapay';
 import { getProviderConfig } from './config';
 
@@ -26,7 +25,7 @@ export class PaymentProviderFactory {
 
     switch (type) {
       case PaymentProviderType.LEEKPAY:
-        return new LeekPayProvider();
+        return new HostedCheckoutProvider('LeekPay', 'leekpay');
       
       case PaymentProviderType.SOLEASPAY:
         return new SoleasPayProvider(config.apiKey);
@@ -35,7 +34,7 @@ export class PaymentProviderFactory {
         return new BkaPayProvider(config.apiKey);
 
       case PaymentProviderType.SEBPAY:
-        return new SebPayProvider();
+        return new HostedCheckoutProvider('SebPay', 'sebpay');
 
       case PaymentProviderType.AFRIBAPAY:
         return new AfribaPayProvider();

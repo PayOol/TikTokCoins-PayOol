@@ -22,7 +22,7 @@ const PORT = 20000 + Math.floor(Math.random() * 20000);
 const base = `http://localhost:${PORT}`;
 const dir = mkdtempSync(join(tmpdir(), 'tkc-'));
 
-const mock = { tokenStatus: 200, payinStatus: 200, payins: [], checkouts: [], afriba: {}, leek: {} };
+const mock = { tokenStatus: 200, payinStatus: 200, payins: [], checkouts: [], afriba: {}, leek: {}, seb: {}, sessions: [] };
 let gateway;
 let server;
 let cookie = '';
@@ -30,8 +30,9 @@ let logs = '';
 
 const orderId = (prefix = 'TKT') => `${prefix}-${randomBytes(6).toString('hex').toUpperCase()}`;
 const json = async (res) => ({ status: res.status, headers: res.headers, body: await res.json() });
+let visitor = '10.0.0.1'; // la limite anti-abus compte les commandes par adresse
 const api = (path, body, origin = ORIGIN) => fetch(`${base}/api${path}`, {
-  method: body ? 'POST' : 'GET', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined
+  method: body ? 'POST' : 'GET', headers: { Origin: origin, 'X-Real-IP': visitor, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined
 }).then(json);
 const page = async (path) => (await fetch(base + path, { headers: { Cookie: cookie }, redirect: 'manual' })).text();
 async function form(path, fields) {
@@ -52,6 +53,13 @@ const sign = (raw, ts = Math.floor(Date.now() / 1000), secret = WHSEC) => `t=${t
 const leekHook = (id, header) => {
   const raw = JSON.stringify({ event: 'payment.completed', data: { metadata: { order_id: id } } });
   return fetch(`${base}/webhooks/leekpay`, { method: 'POST', body: raw, headers: { 'X-LeekPay-Signature-V2': header?.(raw) ?? sign(raw) } });
+};
+
+const outbox = (...args) => {
+  const { status, stdout } = spawnSync(process.execPath, ['--no-warnings', 'src/outbox.js', ...args], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, ADMIN_DB_PATH: join(dir, 'admin.db') }, encoding: 'utf8'
+  });
+  return { status, out: stdout };
 };
 
 before(async () => {
@@ -81,6 +89,17 @@ before(async () => {
       return reply(201, { data: { id: `chk_${body.metadata.order_id}`, payment_url: 'https://pay.example/p' } });
     }
     if (url.pathname.startsWith('/leek/checkout/')) return reply(200, { data: mock.leek[url.pathname.split('chk_')[1]] || { status: 'pending' } });
+    if (url.pathname === '/seb/checkout/sessions' && req.method === 'POST') {
+      const body = JSON.parse(raw);
+      mock.sessions.push({ body, keys: [req.headers['x-public-key'], req.headers['x-secret-key']] });
+      if (mock.sebDown) return reply(403, { success: false, message: 'refus simulé', errors: { code: 'KYC_REQUIRED' } });
+      return reply(201, { success: true, data: { id: `cs_${body.external_reference}`, status: 'open', checkout_url: 'https://pay.example/seb' } });
+    }
+    if (url.pathname.startsWith('/seb/checkout/sessions/')) {
+      const id = url.pathname.split('cs_')[1];
+      const { body } = mock.sessions.find((x) => x.body.external_reference === id);
+      return reply(200, { success: true, data: { status: 'open', transaction_status: null, external_reference: id, amount: body.amount, currency: body.currency, refund: null, dispute: null, ...mock.seb[id] } });
+    }
     reply(404, {});
   });
   await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve));
@@ -88,7 +107,7 @@ before(async () => {
 
   server = spawn(process.execPath, ['src/server.js'], {
     cwd: fileURLToPath(new URL('..', import.meta.url)),
-    env: { ...process.env, PORT: String(PORT), ADMIN_DB_PATH: join(dir, 'admin.db'), PUBLIC_URL: 'https://admin.example', AFRIBAPAY_TEST_URL: `${g}/afriba`, LEEKPAY_API_URL: `${g}/leek`, RATES_URL: `${g}/rates` }
+    env: { ...process.env, PORT: String(PORT), ADMIN_DB_PATH: join(dir, 'admin.db'), PUBLIC_URL: 'https://admin.example', AFRIBAPAY_TEST_URL: `${g}/afriba`, LEEKPAY_API_URL: `${g}/leek`, SEBPAY_API_URL: `${g}/seb`, RATES_URL: `${g}/rates` }
   });
   server.stdout.on('data', (d) => { logs += d; });
   server.stderr.on('data', (d) => { logs += d; });
@@ -275,12 +294,6 @@ test('AfribaPay bloqué : erreur claire, une seule demande de jeton par minute',
   assert.equal(calls, 1);
 });
 
-const outbox = (...args) => {
-  const { status, stdout } = spawnSync(process.execPath, ['--no-warnings', 'src/outbox.js', ...args], {
-    cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, ADMIN_DB_PATH: join(dir, 'admin.db') }, encoding: 'utf8'
-  });
-  return { status, out: stdout };
-};
 const readMail = (raw) => {
   const head = raw.slice(0, raw.indexOf('\n\n'));
   const boundary = /boundary="(.+)"/.exec(head)[1];
@@ -338,6 +351,79 @@ test('email : un seul par commande payée, avec les informations de livraison', 
   assert.equal((await form('/orders/resend', { order_id: paid })).flash.type, 'success');
   assert.ok(outbox('list').out.includes(paid));
   assert.equal((await form('/orders/resend', { order_id: unpaid })).flash.type, 'error');
+});
+
+test('SebPay : clés, activation, paiement, nouvel essai, expiration et litige', async () => {
+  visitor = '10.0.0.2';
+  const pk = `pk_live_${'p'.repeat(24)}`;
+  const sk = `sk_live_${'s'.repeat(24)}`;
+  const hook = `whsec_${'w'.repeat(24)}`;
+  const seb = (more = {}) => gateways(true, true, { gateway_sebpay: '1', order_email: 'marchand@example.com', ...more });
+  assert.match((await seb()).flash.text, /avant d’activer SebPay/);
+  assert.match((await seb({ sebpay_public_key: sk })).flash.text, /publique SebPay invalide/);
+  assert.match((await seb({ sebpay_public_key: pk, sebpay_secret_key: `sk_test_${'s'.repeat(24)}` })).flash.text, /même type/);
+  assert.equal((await seb({ sebpay_public_key: pk, sebpay_secret_key: sk })).flash.type, 'success');
+  assert.deepEqual((await api('/gateways')).body.gateways, ['afribapay', 'leekpay', 'sebpay']);
+
+  const buy = async () => {
+    const input = { gateway: 'sebpay', orderId: orderId(), product: { service: 'coins', packageId: 1, price: 1 }, email: 'client@example.com' };
+    const { status, body } = await api('/orders', input);
+    assert.equal(status, 201);
+    assert.equal(body.paymentUrl, 'https://pay.example/seb');
+    return input.orderId;
+  };
+  const send = (id, header, event = 'checkout.approved') => {
+    const raw = JSON.stringify({ event, external_reference: id, status: 'approved', metadata: { order_id: id } });
+    return fetch(`${base}/webhooks/sebpay`, { method: 'POST', body: raw, headers: { 'X-SebPay-Webhook-Signature': header?.(raw) ?? sign(raw, undefined, hook) } });
+  };
+  const force = async (id) => { assert.equal((await send(id)).status, 200); return (await api(`/orders/${id}`)).body.order.status; };
+
+  const first = await buy();
+  const sent = mock.sessions.at(-1);
+  assert.deepEqual(sent.keys, [pk, sk]);
+  assert.equal(sent.body.amount, 1124);
+  assert.equal(sent.body.currency, 'XOF');
+  assert.equal(sent.body.redirect_url, `https://payool.github.io/TikTokCoins-PayOol/payment/confirmation?orderId=${first}`);
+  assert.ok(!('callback_url' in sent.body));
+  // Sans secret webhook : notifications refusées, paiement confirmé en interrogeant SebPay.
+  assert.equal((await send(first)).status, 401);
+  mock.seb[first] = { status: 'completed', transaction_status: 'approved' };
+  assert.equal((await api(`/orders/${first}`)).body.order.status, 'success');
+  assert.ok(outbox('list').out.includes(first));
+
+  assert.equal((await seb({ sebpay_webhook_secret: hook })).flash.type, 'success');
+  const retry = await buy();
+  assert.equal(mock.sessions.at(-1).body.callback_url, 'https://admin.example/webhooks/sebpay');
+  const old = Math.floor(Date.now() / 1000) - 600;
+  for (const header of [() => '', (raw) => sign(raw, old, hook), (raw) => sign(raw)]) assert.equal((await send(retry, header)).status, 401);
+  assert.equal((await send(orderId())).status, 404);
+  // Pendant un changement de secret, SebPay envoie deux signatures.
+  assert.equal((await send(retry, (raw) => `${sign(raw, undefined, hook)},v1=${'0'.repeat(64)}`)).status, 200);
+  // Une tentative refusée laisse la commande ouverte : le client peut réessayer.
+  mock.seb[retry] = { transaction_status: 'rejected' };
+  assert.equal(await force(retry), 'pending');
+  mock.seb[retry] = { status: 'expired', transaction_status: 'pending' };
+  assert.equal(await force(retry), 'pending');
+  mock.seb[retry] = { status: 'expired', transaction_status: 'rejected' };
+  assert.equal(await force(retry), 'failed');
+  mock.seb[retry] = { status: 'completed', transaction_status: 'approved' };
+  assert.equal(await force(retry), 'success');
+
+  // Montant différent ou paiement remboursé : jamais livré automatiquement.
+  for (const change of [{ amount: 5 }, { external_reference: 'TKT-AUTRE' }, { refund: { status: 'full' } }]) {
+    const id = await buy();
+    mock.seb[id] = { status: 'completed', transaction_status: 'approved', ...change };
+    assert.equal(await force(id), 'pending');
+    assert.match(await page(`/orders?q=${id}`), /À vérifier<\/span>/);
+    assert.ok(!outbox('list').out.includes(id));
+  }
+
+  mock.sebDown = true;
+  const refused = { gateway: 'sebpay', orderId: orderId(), product: { service: 'coins', packageId: 1 }, email: 'client@example.com' };
+  assert.match((await api('/orders', refused)).body.error, /SebPay est momentanément indisponible/);
+  mock.sebDown = false;
+  const html = await page('/settings');
+  for (const value of [pk, sk, hook]) assert.ok(!html.includes(value) && !logs.includes(value));
 });
 
 test('rien de sensible dans la base ni dans les journaux', () => {

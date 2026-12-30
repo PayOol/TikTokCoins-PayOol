@@ -6,9 +6,8 @@
 export * from './types';
 export * from './config';
 export * from './factory';
-export * from './leekpay';
+export * from './hostedCheckout';
 export * from './soleaspay';
 export * from './bkapay';
-export * from './sebpay';
 export * from './afribapay';
 

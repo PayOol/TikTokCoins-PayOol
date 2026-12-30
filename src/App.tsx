@@ -18,7 +18,6 @@ import { VirtualCardPackageCard } from './components/VirtualCardPackageCard';
 import { VirtualCardInstructionsModal } from './components/VirtualCardInstructionsModal';
 import { MonetizableAccountFormModal } from './components/MonetizableAccountForm';
 import { AccountInstructionsModal } from './components/AccountInstructionsModal';
-import { SebPayPaymentModal } from './components/SebPayPaymentModal';
 import { AfribaPayPaymentModal } from './components/AfribaPayPaymentModal';
 import { EFootballService } from './components/EFootballService';
 import { EFootballCredentialsForm } from './components/EFootballCredentialsForm';
@@ -246,7 +245,6 @@ function App() {
   const [showCardInstructions, setShowCardInstructions] = useState(false);
   const [showEFootballForm, setShowEFootballForm] = useState(false);
   const [accountEmail, setAccountEmail] = useState('');
-  const [showSebPayForm, setShowSebPayForm] = useState(false);
   const [showAfribaPayForm, setShowAfribaPayForm] = useState(false);
   const [pendingSebPayEmail, setPendingSebPayEmail] = useState<string | null>(null);
   const [pendingPaymentProvider, setPendingPaymentProvider] = useState<PaymentProviderType | null>(null);
@@ -338,14 +336,12 @@ function App() {
     setShowCardInstructions(false);
     setAccountFormData(null);
     setAccountEmail('');
-    setShowSebPayForm(false);
     setPendingSebPayEmail(null);
     setPendingPaymentProvider(null);
   };
 
   const handleEmailFormCancel = () => {
     setShowEmailForm(false);
-    setShowSebPayForm(false);
     setPendingSebPayEmail(null);
     setPendingPaymentProvider(null);
     if (activeService === 'cards') {
@@ -387,15 +383,6 @@ function App() {
     sebPayDetails?: SebPayPaymentDetails
   ) => {
     setPaymentError(null);
-
-    if (provider === PaymentProviderType.SEBPAY && !sebPayDetails) {
-      setPendingSebPayEmail(email);
-      setPendingPaymentProvider(provider);
-      setShowEmailForm(false);
-      setShowSebPayForm(true);
-      setIsPaymentLoading(false);
-      return;
-    }
 
     if (provider === PaymentProviderType.AFRIBAPAY && !sebPayDetails) {
       setPendingSebPayEmail(email);
@@ -457,7 +444,6 @@ function App() {
           setSelectedPackage(null);
           setTiktokData(null);
           setShowEmailForm(false);
-          setShowSebPayForm(false);
           setShowAfribaPayForm(false);
           setPendingSebPayEmail(null);
         }, 10000);
@@ -510,7 +496,6 @@ function App() {
           setSelectedAccountPackage(null);
           setAccountFormData(null);
           setShowEmailForm(false);
-          setShowSebPayForm(false);
           setShowAfribaPayForm(false);
           setPendingSebPayEmail(null);
         }, 10000);
@@ -560,7 +545,6 @@ function App() {
           setIsPaymentLoading(false);
           setSelectedCardPackage(null);
           setShowEmailForm(false);
-          setShowSebPayForm(false);
           setShowAfribaPayForm(false);
           setPendingSebPayEmail(null);
         }, 10000);
@@ -618,7 +602,6 @@ function App() {
           setEFootballCredentials(null);
           setShowEFootballForm(false);
           setShowEmailForm(false);
-          setShowSebPayForm(false);
           setShowAfribaPayForm(false);
           setPendingSebPayEmail(null);
         }, 10000);
@@ -661,22 +644,6 @@ function App() {
     }
 
     return selectedCardPackage?.price || 0;
-  };
-
-  const handleSebPaySubmit = (details: SebPayPaymentDetails) => {
-    if (!pendingSebPayEmail || !pendingPaymentProvider) {
-      return;
-    }
-
-    handleEmailSubmit(pendingSebPayEmail, pendingPaymentProvider, details);
-  };
-
-  const handleSebPayCancel = () => {
-    setShowSebPayForm(false);
-    setPendingSebPayEmail(null);
-    setPendingPaymentProvider(null);
-    setIsPaymentLoading(false);
-    setShowEmailForm(true);
   };
 
   const handleAfribaPayCancel = () => {
@@ -1034,18 +1001,6 @@ function App() {
           serviceType="efootball"
           packageLabel={`${selectedEFootballPackage.coins.toLocaleString()} Coins eFootball — ${t(`efootball.platforms.${selectedEFootballPlatform}`)}`}
           defaultEmail={efootballCredentials.konamiIdOrEmail.includes('@') ? efootballCredentials.konamiIdOrEmail : ''}
-        />
-      )}
-
-      {showSebPayForm && pendingSebPayEmail && (
-        <SebPayPaymentModal
-          amount={getSebPayPaymentAmount()}
-          currency="XAF"
-          defaultPhone={getSebPayDefaultPhone()}
-          isLoading={isPaymentLoading}
-          onSubmit={handleSebPaySubmit}
-          onCancel={handleSebPayCancel}
-          providerName="SebPay"
         />
       )}
 

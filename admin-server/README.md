@@ -24,7 +24,7 @@ n’autorise les payouts que par API, depuis une IP autorisée).
 - **Commandes** : paiements du site, au prix de `src/catalog.js`, vérifiés auprès de la
   passerelle. À consulter avant chaque livraison. Un email part pour chaque commande payée
   (`deploy/send-order-mails.sh`, à installer une fois avec `--install`).
-- **Moyens de paiement** (Paramètres) : activer ou couper AfribaPay et LeekPay, clés LeekPay.
+- **Moyens de paiement** (Paramètres) : activer ou couper AfribaPay, LeekPay et SebPay, clés LeekPay et SebPay.
   Mot de passe (et 2FA) redemandé.
 - **Paramètres** : identifiants AfribaPay saisis dans l’interface, chiffrés en base
   (AES-256-GCM, clé dans `/data/secret.key`), jamais réaffichés. Bouton de test.

@@ -4,7 +4,7 @@
  */
 export const PAYMENT_API = (import.meta.env.VITE_PAYMENT_API || 'https://srv563641.hstgr.cloud/api').replace(/\/$/, '');
 
-export type Gateway = 'afribapay' | 'leekpay';
+export type Gateway = 'afribapay' | 'leekpay' | 'sebpay';
 export type OrderStatus = 'pending' | 'success' | 'failed' | 'cancelled';
 
 export interface OrderProduct {

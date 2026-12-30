@@ -5,7 +5,8 @@ import { resolveProduct } from './catalog.js';
 import { HttpError } from './http.js';
 import { cleanDelivery, EMAIL } from './mail.js';
 
-export const GATEWAYS = ['afribapay', 'leekpay'];
+export const GATEWAY_NAMES = { afribapay: 'AfribaPay', leekpay: 'LeekPay', sebpay: 'SebPay' };
+export const GATEWAYS = Object.keys(GATEWAY_NAMES);
 export const isPaymentOrderId = (v) => typeof v === 'string' && /^(TKT|CARD|EFB)-[A-Z0-9]{12}$/.test(v);
 
 const PREFIX = { coins: 'TKT', accounts: 'TKT', cards: 'CARD', efootball: 'EFB' };
@@ -33,7 +34,7 @@ function mapStatus(raw) {
   return 'pending';
 }
 
-export function createPaymentService({ db, settings, afribapay, leekpay, rates, audit, publicUrl }) {
+export function createPaymentService({ db, settings, afribapay, leekpay, sebpay, rates, audit, publicUrl }) {
   const byId = db.prepare('SELECT * FROM orders WHERE order_id = ?');
   const insert = db.prepare(`INSERT INTO orders (order_id, gateway, environment, service, package_id, label, coins, price, amount, currency, email, country, operator, delivery, status)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`);
@@ -43,7 +44,7 @@ export function createPaymentService({ db, settings, afribapay, leekpay, rates, 
     paid_at = CASE WHEN ? = 'success' THEN datetime('now') ELSE paid_at END WHERE order_id = ? AND status != 'success'`);
   const setChecked = db.prepare('UPDATE orders SET checked_ms = ? WHERE order_id = ?');
 
-  const client = { afribapay, leekpay };
+  const client = { afribapay, leekpay, sebpay };
   const switchedOn = (name) => settings.get(`gateway_${name}`, name === 'afribapay' ? '1' : '0') === '1';
   const enabled = () => GATEWAYS.filter((name) => switchedOn(name) && client[name].isConfigured());
 
@@ -86,26 +87,27 @@ export function createPaymentService({ db, settings, afribapay, leekpay, rates, 
     return /^https:\/\//i.test(url) ? url : null;
   }
 
-  async function startLeekPay(order, siteUrl) {
+  // LeekPay et SebPay : le client paie sur la page de la passerelle, puis revient sur le site.
+  async function startHosted(order, siteUrl) {
+    const { gateway } = order;
     const page = (name) => `${siteUrl}/payment/${name}?orderId=${order.order_id}`;
     try {
-      const checkout = await leekpay.createCheckout({
+      const checkout = await client[gateway].createCheckout({
+        orderId: order.order_id,
         amount: order.amount,
         currency: order.currency,
         description: `${order.label} - PayOol (${order.order_id})`,
-        return_url: page('confirmation'),
-        cancel_url: `${page('failure')}&status=cancelled`,
-        ...(leekpay.hasWebhook() ? { webhook_url: `${publicUrl}/webhooks/leekpay` } : {}),
-        customer_email: order.email,
-        customer_name: 'Client PayOol',
-        metadata: { order_id: order.order_id, app: 'TikTokCoins' }
+        returnUrl: page('confirmation'),
+        cancelUrl: `${page('failure')}&status=cancelled`,
+        webhookUrl: client[gateway].hasWebhook() ? `${publicUrl}/webhooks/${gateway}` : '',
+        email: order.email
       });
       setGatewayId.run(checkout.id, order.order_id);
       return checkout.paymentUrl;
     } catch (error) {
-      console.error(`LeekPay ${order.order_id} : ${error.message}`);
+      console.error(`${GATEWAY_NAMES[gateway]} ${order.order_id} : ${error.message}`);
       change(order, 'failed', String(error.message).slice(0, 300));
-      throw new HttpError(502, 'LeekPay est momentanément indisponible. Réessayez plus tard.');
+      throw new HttpError(502, `${GATEWAY_NAMES[gateway]} est momentanément indisponible. Réessayez plus tard ou choisissez un autre moyen de paiement.`);
     }
   }
 
@@ -145,7 +147,7 @@ export function createPaymentService({ db, settings, afribapay, leekpay, rates, 
       insert.run(input.orderId, gateway, client[gateway].environment(), product.service, product.packageId, product.label, product.coins,
         product.price, amount, currency, email, payer?.country || null, payer?.operator || null, delivery && settings.seal(JSON.stringify(delivery)));
       const order = byId.get(input.orderId);
-      const paymentUrl = payer ? await startAfribaPay(order, payer) : await startLeekPay(order, siteUrl);
+      const paymentUrl = payer ? await startAfribaPay(order, payer) : await startHosted(order, siteUrl);
       return { order: byId.get(order.order_id), paymentUrl };
     },
 
@@ -155,28 +157,30 @@ export function createPaymentService({ db, settings, afribapay, leekpay, rates, 
       if (!force && (order.status !== 'pending' || Date.now() - (order.checked_ms || 0) < MIN_CHECK_MS)) return order;
       // Un paiement de test ne peut jamais valider une commande réelle, et inversement.
       if (order.environment !== client[order.gateway].environment()) return order;
-      if (order.gateway === 'leekpay' && !order.gateway_id) return order;
+      const hosted = order.gateway !== 'afribapay';
+      if (hosted && !order.gateway_id) return order;
       setChecked.run(Date.now(), order.order_id);
 
-      const data = order.gateway === 'leekpay'
-        ? await leekpay.checkout(order.gateway_id)
+      const data = hosted
+        ? await client[order.gateway].checkout(order.gateway_id)
         : await afribapay.status({ orderId: order.order_id });
       const status = mapStatus(data.status);
       if (status === 'pending') return order;
       if (status !== 'success') return change(order, status, typeof data.message === 'string' ? data.message.slice(0, 300) : null);
 
       // Contrôlés dès que la passerelle les renvoie.
-      const amount = order.gateway === 'leekpay' ? data.amount : data.original_amount;
-      const remoteId = order.gateway === 'leekpay' ? data.metadata?.order_id : data.order_id;
+      const amount = hosted ? data.amount : data.original_amount;
+      const remoteId = hosted ? data.orderId : data.order_id;
       const mismatch = (amount != null && Number(amount) !== order.amount)
         || (data.currency && data.currency !== order.currency)
         || (remoteId && remoteId !== order.order_id);
+      if (data.disputed) return change(order, 'review', 'Paiement remboursé ou contesté chez la passerelle.');
       return mismatch
         ? change(order, 'review', 'Montant, devise ou commande différents chez la passerelle.')
         : change(order, 'success');
     },
 
-    // Rattrape les notifications perdues ou absentes (LeekPay sans webhook) ; l'intervalle s'allonge avec l'âge de la commande.
+    // Rattrape les notifications perdues ou absentes (LeekPay ou SebPay sans webhook) ; l'intervalle s'allonge avec l'âge de la commande.
     async refreshOpen() {
       db.exec("UPDATE orders SET delivery = NULL WHERE delivery IS NOT NULL AND created_at < datetime('now', '-7 days')");
       const open = db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND created_at > datetime('now', '-1 day')

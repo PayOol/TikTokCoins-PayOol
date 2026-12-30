@@ -81,7 +81,7 @@ export function PaymentProviderSelector({ providers, selectedProvider, onProvide
                 )}
                 {provider === PaymentProviderType.SEBPAY && (
                   <img
-                    src="https://new.sebpay.bj/sebpay.svg"
+                    src="https://app.sebpay.africa/sebpay.svg"
                     alt="SebPay Logo"
                     className="h-6 sm:h-8 w-auto object-contain"
                   />

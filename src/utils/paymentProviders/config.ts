@@ -16,7 +16,7 @@ export interface ProviderConfig {
 /**
  * Configuration for all payment providers.
  *
- * AfribaPay et LeekPay s'activent dans l'admin (Paramètres > Moyens de paiement du site) :
+ * AfribaPay, LeekPay et SebPay s'activent dans l'admin (Paramètres > Moyens de paiement du site) :
  * le site demande la liste au serveur. Les autres ne sont pas gérés par le serveur ; ne pas les
  * activer ici sans y ajouter d'abord le contrôle du prix et la vérification du paiement.
  */
@@ -30,10 +30,8 @@ export const paymentProvidersConfig: Record<PaymentProviderType, ProviderConfig>
   },
   [PaymentProviderType.SEBPAY]: {
     type: PaymentProviderType.SEBPAY,
-    apiKey: '', // Credentials now in Cloudflare Worker proxy
-    secretKey: '', // Credentials now in Cloudflare Worker proxy
-    enabled: false,
-    recommended: false
+    apiKey: '', // Les clés sont chiffrées sur le serveur de paiement
+    enabled: true
   },
   [PaymentProviderType.SOLEASPAY]: {
     type: PaymentProviderType.SOLEASPAY,

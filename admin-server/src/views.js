@@ -499,7 +499,7 @@ export const ORDER_STATUS = {
   cancelled: ['Annulée', 'failed'],
   review: ['À vérifier', 'warning']
 };
-const GATEWAY_NAMES = { afribapay: 'AfribaPay', leekpay: 'LeekPay' };
+const GATEWAY_NAMES = { afribapay: 'AfribaPay', leekpay: 'LeekPay', sebpay: 'SebPay' };
 
 export function ordersPage(ctx, { orders, status, q, page, hasNext, orderEmail }) {
   const link = (p) => `/orders?${new URLSearchParams({ status, q, page: String(p) })}`;
@@ -542,11 +542,17 @@ export function settingsPage(ctx, { s, publicUrl, testResult }) {
         ${csrfField(ctx)}
         ${toggle('afribapay', 'AfribaPay', s.hasApiKey && s.hasMerchantKey && s.apiUser)}
         ${toggle('leekpay', 'LeekPay', s.hasLeekpaySecret)}
+        ${toggle('sebpay', 'SebPay', s.hasSebpayKeys)}
         <label class="field"><span>Clé secrète LeekPay ${state(s.hasLeekpaySecret)}</span><input type="password" name="leekpay_secret_key" placeholder="${s.hasLeekpaySecret ? 'Laisser vide pour conserver' : 'sk_live_…'}" autocomplete="new-password"></label>
         <label class="field"><span>Secret webhook LeekPay <em>facultatif</em> ${s.hasLeekpayWebhook ? state(true) : ''}</span><input type="password" name="leekpay_webhook_secret" placeholder="${s.hasLeekpayWebhook ? 'Laisser vide pour conserver' : 'whsec_…'}" autocomplete="new-password"></label>
         ${s.leekpayTest ? html`<div class="alert warning">${icon('alert')}<span>Clé LeekPay de test : ces paiements ne sont pas réels. Ne livrez pas ces commandes.</span></div>` : ''}
         <p class="muted">Sans secret webhook, le serveur demande lui-même le statut à LeekPay : quand le client revient sur le site, puis automatiquement pendant 24 h. Avec un webhook, la confirmation est plus rapide. Adresse à déclarer chez LeekPay :</p>
         <p class="code">${publicUrl}/webhooks/leekpay</p>
+        <label class="field"><span>Clé publique SebPay ${state(s.hasSebpayPublic)}</span><input type="password" name="sebpay_public_key" placeholder="${s.hasSebpayPublic ? 'Laisser vide pour conserver' : 'pk_live_…'}" autocomplete="new-password"></label>
+        <label class="field"><span>Clé secrète SebPay ${state(s.hasSebpaySecret)}</span><input type="password" name="sebpay_secret_key" placeholder="${s.hasSebpaySecret ? 'Laisser vide pour conserver' : 'sk_live_…'}" autocomplete="new-password"></label>
+        <label class="field"><span>Secret webhook SebPay <em>facultatif</em> ${s.hasSebpayWebhook ? state(true) : ''}</span><input type="password" name="sebpay_webhook_secret" placeholder="${s.hasSebpayWebhook ? 'Laisser vide pour conserver' : 'whsec_…'}" autocomplete="new-password"></label>
+        ${s.sebpayTest ? html`<div class="alert warning">${icon('alert')}<span>Clés SebPay de test : ces paiements ne sont pas réels. Ne livrez pas ces commandes.</span></div>` : ''}
+        <p class="muted">Clés à générer sur la page « API » de votre tableau de bord SebPay. Aucune adresse à y déclarer.</p>
         <label class="field"><span>Emails qui reçoivent les commandes payées</span><input type="email" multiple name="order_email" value="${s.orderEmail}" autocomplete="off" placeholder="vous@exemple.com, equipe@exemple.com"></label>
         <p class="muted">Jusqu’à 5 adresses, séparées par des virgules. Chacune reçoit les informations de livraison, mots de passe des clients compris : n’ajoutez que des personnes de confiance.</p>
         ${confirmFields(ctx)}

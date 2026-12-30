@@ -11,7 +11,7 @@ export function parseRecipients(input) {
 }
 
 const FIELDS = ['username', 'password', 'whatsapp', 'desiredUsername', 'cardName', 'platform'];
-const GATEWAY_NAMES = { afribapay: 'AfribaPay', leekpay: 'LeekPay' };
+const GATEWAY_NAMES = { afribapay: 'AfribaPay', leekpay: 'LeekPay', sebpay: 'SebPay' };
 const SERVICE_NAMES = { coins: 'TikTok Coins', accounts: 'Compte TikTok monétisable', cards: 'Carte virtuelle PayOol', efootball: 'Pièces eFootball' };
 
 /** Garde seulement les champs connus, sur une ligne. Renvoie null si le client n'a rien transmis. */

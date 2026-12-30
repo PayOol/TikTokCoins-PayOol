@@ -66,7 +66,7 @@ Le build de production est genere dans `dist/`.
 
 ## Paiements
 
-AfribaPay et LeekPay s'activent dans l'admin, sans redeploiement. Le serveur
+AfribaPay, LeekPay et SebPay s'activent dans l'admin, sans redeploiement. Le serveur
 (`admin-server/`) fixe les prix, garde les cles et verifie chaque paiement.
 Voir [PAYMENT_PROVIDERS.md](PAYMENT_PROVIDERS.md).
 

@@ -12,7 +12,8 @@ import {
 import { createAfribaPay, AfribaPayError } from './afribapay.js';
 import { createPayoutService, validatePayout, newOrderId, isOrderId } from './payouts.js';
 import { createLeekPay, SECRET_KEY, WEBHOOK_SECRET } from './leekpay.js';
-import { createPaymentService, createRates, isPaymentOrderId } from './payments.js';
+import { createSebPay, SEBPAY_PUBLIC_KEY, SEBPAY_SECRET_KEY } from './sebpay.js';
+import { createPaymentService, createRates, isPaymentOrderId, GATEWAYS } from './payments.js';
 import { parseRecipients } from './mail.js';
 import { HttpError, readBody, readForm, readJson, sendJson, parseCookies, send, sendHtml, redirect, clientIp } from './http.js';
 import * as V from './views.js';
@@ -44,7 +45,13 @@ const leekpay = createLeekPay(() => ({
   webhookSecret: settings.getSecret('leekpay_webhook_secret')
 }), { apiUrl: process.env.LEEKPAY_API_URL || undefined });
 
-// Sites autorisés à créer des paiements → adresse où le client revient après LeekPay.
+const sebpay = createSebPay(() => ({
+  publicKey: settings.getSecret('sebpay_public_key'),
+  secretKey: settings.getSecret('sebpay_secret_key'),
+  webhookSecret: settings.getSecret('sebpay_webhook_secret')
+}), { apiUrl: process.env.SEBPAY_API_URL || undefined });
+
+// Sites autorisés à créer des paiements → adresse où le client revient après LeekPay ou SebPay.
 const SITE_URL = 'https://payool.github.io/TikTokCoins-PayOol';
 const ORIGINS = new Map([
   ['https://payool.github.io', SITE_URL],
@@ -77,7 +84,7 @@ const q = {
 const audit = (admin, action, details, ip) => q.audit.run(admin?.id ?? null, admin?.username ?? null, action, details ?? null, ip ?? null);
 const payouts = createPayoutService({ db, afribapay, audit, publicUrl: PUBLIC_URL });
 
-const payments = createPaymentService({ db, settings, afribapay, leekpay, rates: createRates(process.env.RATES_URL || undefined), audit, publicUrl: PUBLIC_URL });
+const payments = createPaymentService({ db, settings, afribapay, leekpay, sebpay, rates: createRates(process.env.RATES_URL || undefined), audit, publicUrl: PUBLIC_URL });
 
 // Code d'installation : n'existe que tant qu'aucun administrateur n'est créé.
 let setupCode = null;
@@ -157,7 +164,12 @@ function getSettingsView() {
     hasLeekpayWebhook: settings.has('leekpay_webhook_secret'),
     orderEmail: settings.get('order_email'),
     leekpayTest: leekpay.environment() === 'sandbox',
-    gateways: { afribapay: payments.switchedOn('afribapay'), leekpay: payments.switchedOn('leekpay') },
+    hasSebpayKeys: settings.has('sebpay_public_key') && settings.has('sebpay_secret_key'),
+    hasSebpayPublic: settings.has('sebpay_public_key'),
+    hasSebpaySecret: settings.has('sebpay_secret_key'),
+    hasSebpayWebhook: settings.has('sebpay_webhook_secret'),
+    sebpayTest: sebpay.environment() === 'sandbox',
+    gateways: Object.fromEntries(GATEWAYS.map((name) => [name, payments.switchedOn(name)])),
     active: payments.enabled()
   };
 }
@@ -439,7 +451,14 @@ route('POST', '/settings/gateways', async (ctx, res, req) => {
   const webhookSecret = String(form.leekpay_webhook_secret || '').trim();
   if (secretKey && !SECRET_KEY.test(secretKey)) return back(res, '/settings', 'error', 'Clé secrète LeekPay invalide : elle commence par sk_live_ (ou sk_test_ pour un essai).');
   if (webhookSecret && !WEBHOOK_SECRET.test(webhookSecret)) return back(res, '/settings', 'error', 'Secret webhook LeekPay invalide : il commence par whsec_.');
-  const on = { afribapay: form.gateway_afribapay === '1', leekpay: form.gateway_leekpay === '1' };
+  const seb = Object.fromEntries(['public_key', 'secret_key', 'webhook_secret'].map((name) => [name, String(form[`sebpay_${name}`] || '').trim()]));
+  if (seb.public_key && !SEBPAY_PUBLIC_KEY.test(seb.public_key)) return back(res, '/settings', 'error', 'Clé publique SebPay invalide : elle commence par pk_live_ (ou pk_test_ pour un essai).');
+  if (seb.secret_key && !SEBPAY_SECRET_KEY.test(seb.secret_key)) return back(res, '/settings', 'error', 'Clé secrète SebPay invalide : elle commence par sk_live_ (ou sk_test_ pour un essai).');
+  if (seb.webhook_secret && !WEBHOOK_SECRET.test(seb.webhook_secret)) return back(res, '/settings', 'error', 'Secret webhook SebPay invalide : il commence par whsec_.');
+  const sebKeys = [seb.public_key || settings.getSecret('sebpay_public_key'), seb.secret_key || settings.getSecret('sebpay_secret_key')];
+  if (sebKeys.every(Boolean) && sebKeys[0].split('_')[1] !== sebKeys[1].split('_')[1]) return back(res, '/settings', 'error', 'Les deux clés SebPay doivent être du même type : live avec live, test avec test.');
+  const on = Object.fromEntries(GATEWAYS.map((name) => [name, form[`gateway_${name}`] === '1']));
+  if (on.sebpay && !sebKeys.every(Boolean)) return back(res, '/settings', 'error', 'Renseignez la clé publique et la clé secrète avant d’activer SebPay.');
   if (on.leekpay && !secretKey && !settings.has('leekpay_secret_key')) {
     return back(res, '/settings', 'error', 'Renseignez la clé secrète avant d’activer LeekPay.');
   }
@@ -450,6 +469,9 @@ route('POST', '/settings/gateways', async (ctx, res, req) => {
   if (orderEmail !== settings.get('order_email')) { settings.set('order_email', orderEmail); changes.push('email des commandes'); }
   if (secretKey) { settings.setSecret('leekpay_secret_key', secretKey); changes.push('clé secrète LeekPay'); }
   if (webhookSecret) { settings.setSecret('leekpay_webhook_secret', webhookSecret); changes.push('secret webhook LeekPay'); }
+  for (const [name, label] of [['public_key', 'clé publique SebPay'], ['secret_key', 'clé secrète SebPay'], ['webhook_secret', 'secret webhook SebPay']]) {
+    if (seb[name]) { settings.setSecret(`sebpay_${name}`, seb[name]); changes.push(label); }
+  }
   for (const name of Object.keys(on)) {
     if (payments.switchedOn(name) === on[name]) continue;
     settings.set(`gateway_${name}`, on[name] ? '1' : '0');
@@ -659,6 +681,19 @@ route('POST', '/webhooks/leekpay', async (ctx, res, req) => {
   try { event = JSON.parse(raw.toString('utf8')); } catch { return send(res, 400, 'Invalid JSON', { 'Content-Type': 'text/plain' }); }
   const order = payments.get(event?.data?.metadata?.order_id);
   if (order?.gateway !== 'leekpay') return send(res, 404, 'Unknown order', { 'Content-Type': 'text/plain' });
+  await verifyFromWebhook(res, order);
+}, { auth: false });
+
+route('POST', '/webhooks/sebpay', async (ctx, res, req) => {
+  const raw = await readBody(req, 64 * 1024);
+  if (!sebpay.verifySignature(raw, req.headers['x-sebpay-webhook-signature'])) {
+    audit(null, 'notification.rejetee', 'SebPay : signature absente ou invalide', clientIp(req));
+    return send(res, 401, 'Invalid signature', { 'Content-Type': 'text/plain' });
+  }
+  let event;
+  try { event = JSON.parse(raw.toString('utf8')); } catch { return send(res, 400, 'Invalid JSON', { 'Content-Type': 'text/plain' }); }
+  const order = payments.get(event?.metadata?.order_id || event?.external_reference);
+  if (order?.gateway !== 'sebpay') return send(res, 404, 'Unknown order', { 'Content-Type': 'text/plain' });
   await verifyFromWebhook(res, order);
 }, { auth: false });
 
